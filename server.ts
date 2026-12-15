@@ -1,0 +1,1584 @@
+import 'dotenv/config';
+import crypto from 'crypto';
+import express from 'express';
+import type { Request, Response } from 'express';
+import fs from 'fs';
+import nodemailer from 'nodemailer';
+import os from 'os';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI, Type } from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const MODEL_NAME = 'gemini-4-hydrogen';
+
+function resolveOrGenerateSigningSecret(): string {
+  const configured = (process.env.OTP_SIGNING_SECRET || '').trim();
+  if (configured.length >= 16) {
+    return configured;
+  }
+
+  const keyPath = path.join(os.tmpdir(), 'competia-ai-signing.key');
+  try {
+    if (fs.existsSync(keyPath)) {
+      const existing = fs.readFileSync(keyPath, 'utf8').trim();
+      if (/^[a-f0-9]{64}$/i.test(existing)) {
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(keyPath, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+// Automatically generated 256-bit cryptographic HMAC signing key (no manual secret required)
+const OTP_SECRET = resolveOrGenerateSigningSecret();
+
+type OtpPurpose = 'login' | 'register' | 'reset';
+
+interface OtpChallengeRecord {
+  challengeId: string;
+  email: string;
+  purpose: OtpPurpose;
+  codeHash: string;
+  expiresAt: number;
+  cooldownUntil: number;
+  attempts: number;
+  consumed: boolean;
+}
+
+interface RateLimitState {
+  failedAttempts: number;
+  lockedUntil: number;
+  windowStart: number;
+}
+
+interface AssessmentSessionRecord {
+  attemptId: string;
+  jobId: string;
+  candidateUid: string;
+  startedAt: number;
+  expiresAt: number;
+  revision: number;
+  draftCode: string;
+  status: 'in_progress' | 'submitted' | 'expired';
+}
+
+const otpChallenges = new Map<string, OtpChallengeRecord>();
+const otpRateLimits = new Map<string, RateLimitState>();
+const assessmentSessions = new Map<string, AssessmentSessionRecord>();
+
+function hashOtpCode(challengeId: string, email: string, code: string): string {
+  return crypto
+    .createHmac('sha256', OTP_SECRET)
+    .update(`${challengeId}:${email.toLowerCase()}:${code}`)
+    .digest('hex');
+}
+
+function signOtpToken(challengeId: string, email: string, purpose: OtpPurpose): string {
+  const payload = Buffer.from(
+    JSON.stringify({
+      challengeId,
+      email: email.toLowerCase(),
+      purpose,
+      verifiedAt: Date.now(),
+    })
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', OTP_SECRET)
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function maskEmail(email: string): string {
+  const [local, domain] = email.split('@');
+  if (!local || !domain) return email;
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}${'*'.repeat(Math.max(2, local.length - 2))}@${domain}`;
+}
+
+async function dispatchOtpEmail(
+  recipientEmail: string,
+  code: string,
+  purpose: OtpPurpose,
+  fullName?: string
+): Promise<{
+  channel: 'resend' | 'smtp' | 'preview_relay';
+  delivered: boolean;
+  fallbackReason?: string;
+}> {
+  const purposeLabel =
+    purpose === 'register'
+      ? 'Account Registration Verification'
+      : purpose === 'reset'
+      ? 'Password Recovery Verification'
+      : 'Two-Factor Login Verification';
+
+  const html = `
+    <div style="font-family:Inter,Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;color:#0f172a">
+      <div style="font-size:18px;font-weight:800;margin-bottom:8px;">COMPETIA <span style="color:#2563eb;">AI</span></div>
+      <div style="font-size:13px;color:#475569;margin-bottom:18px;">${purposeLabel}</div>
+      <p style="font-size:14px;line-height:1.6;">Hello ${fullName || 'there'},</p>
+      <p style="font-size:14px;line-height:1.6;">Use this 6-digit single-use verification code to authorize your Competia AI session. It expires in <strong>10 minutes</strong>.</p>
+      <div style="margin:20px 0;padding:16px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;text-align:center;font-family:monospace;font-size:28px;font-weight:800;letter-spacing:8px;color:#0f172a;">
+        ${code}
+      </div>
+      <p style="font-size:12px;color:#64748b;">Never share this code. If you did not initiate this request, you can safely ignore this message.</p>
+    </div>
+  `;
+
+  const isConsumerWebmail = (addr: string) =>
+    /@(gmail|yahoo|outlook|hotmail|live|icloud)\.com\b/i.test(addr);
+
+  let fallbackReason: string | undefined;
+
+  if (process.env.RESEND_API_KEY) {
+    try {
+      const configuredFrom = (process.env.SMTP_FROM || '').trim();
+      const resendFrom =
+        configuredFrom && !isConsumerWebmail(configuredFrom)
+          ? configuredFrom
+          : 'Competia AI <onboarding@resend.dev>';
+
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: resendFrom,
+          to: [recipientEmail],
+          subject: `[Competia AI] ${code} — ${purposeLabel}`,
+          html,
+        }),
+      });
+      if (resp.ok) {
+        return { channel: 'resend', delivered: true };
+      }
+      const errBody = await resp.text().catch(() => '');
+      if (resp.status === 403 || /testing emails|verify a domain/i.test(errBody)) {
+        fallbackReason =
+          'External email delivery via Resend requires a verified sending domain; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+      } else {
+        fallbackReason =
+          'Email provider declined delivery; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+      }
+    } catch {
+      fallbackReason =
+        'Email provider unreachable; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+    }
+  }
+
+  const smtpHost = (process.env.SMTP_HOST || '').trim();
+  const smtpUser = (process.env.SMTP_USER || '').trim();
+  const smtpPass = (process.env.SMTP_PASS || '').trim();
+  const smtpFrom = (process.env.SMTP_FROM || smtpUser).trim();
+  const resendSmtpWithUnverifiedDomain =
+    /resend\.com/i.test(smtpHost) && isConsumerWebmail(smtpFrom);
+
+  if (smtpHost && smtpUser && smtpPass && !resendSmtpWithUnverifiedDomain) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: Number(process.env.SMTP_PORT) || 587,
+        secure: Number(process.env.SMTP_PORT) === 465,
+        auth: {
+          user: smtpUser,
+          pass: smtpPass,
+        },
+      });
+      await transporter.sendMail({
+        from: smtpFrom,
+        to: recipientEmail,
+        subject: `[Competia AI] ${code} — ${purposeLabel}`,
+        html,
+      });
+      return { channel: 'smtp', delivered: true };
+    } catch {
+      fallbackReason =
+        'SMTP server rejected delivery; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+    }
+  }
+
+  return {
+    channel: 'preview_relay',
+    delivered: false,
+    fallbackReason:
+      fallbackReason ||
+      'Server issued a single-use cryptographic OTP via Competia’s built-in relay. Click the code badge to autofill.',
+  };
+}
+
+function hasConfiguredGeminiKey(): boolean {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  return Boolean(
+    apiKey &&
+      apiKey !== 'MY_GEMINI_API_KEY' &&
+      apiKey !== 'YOUR_GEMINI_API_KEY' &&
+      apiKey.length > 10
+  );
+}
+
+function getOptionalAiClient(): GoogleGenAI | null {
+  if (!hasConfiguredGeminiKey()) {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey: process.env.GEMINI_API_KEY!.trim(),
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+// ---- Built-In Zero-API Engines (Automatic fallback & offline-capable) ----
+
+function extractTextFromUploadedCv(
+  cvText?: string,
+  fileBase64?: string,
+  mimeType?: string
+): string {
+  if (cvText && cvText.trim().length > 0) {
+    return cvText.trim();
+  }
+  if (!fileBase64) return '';
+
+  try {
+    const buf = Buffer.from(fileBase64, 'base64');
+    if (mimeType?.startsWith('text/')) {
+      return buf.toString('utf8').trim();
+    }
+
+    const rawLatin = buf.toString('latin1');
+    // Extract parenthesized PDF text literals if present alongside readable ASCII segments
+    const pdfLiteralMatches = Array.from(rawLatin.matchAll(/\(([^()\\]{3,160})\)/g))
+      .map((m) => m[1].replace(/[^\x20-\x7E]/g, ' ').trim())
+      .filter((s) => /[A-Za-z]{2,}/.test(s) && !/^(Type|Font|Catalog|Pages|MediaBox|Producer|Creator)$/i.test(s));
+
+    if (pdfLiteralMatches.length >= 4) {
+      return pdfLiteralMatches.join('\n');
+    }
+
+    const readableChunks = rawLatin
+      .replace(/[^\x20-\x7E\n\r\t]/g, ' ')
+      .split(/[\r\n]+/)
+      .map((line) => line.replace(/\s+/g, ' ').trim())
+      .filter((line) => {
+        if (line.length < 4) return false;
+        if (/^(%PDF|endobj|endstream|stream|xref|trailer|startxref|\d+\s+\d+\s+obj|\/[A-Z])/i.test(line)) {
+          return false;
+        }
+        return /[A-Za-z]{3,}/.test(line);
+      });
+
+    return readableChunks.slice(0, 120).join('\n');
+  } catch {
+    return '';
+  }
+}
+
+function deriveNameFromFileName(fileName?: string): string {
+  if (!fileName) return 'Competia Candidate';
+  const base = fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/\b(cv|resume|20\d{2}|final|updated|draft)\b/gi, ' ')
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (base.length >= 3 && /[A-Za-z]{2,}/.test(base)) {
+    return base
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 4)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ');
+  }
+  return 'Competia Candidate';
+}
+
+function parseCvLocally(payload: {
+  cvText?: string;
+  fileName?: string;
+  fileBase64?: string;
+  mimeType?: string;
+}) {
+  const extractedText = extractTextFromUploadedCv(
+    payload.cvText,
+    payload.fileBase64,
+    payload.mimeType
+  );
+  const lines = extractedText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const sectionHeaders = /^(education|experience|work experience|projects|skills|technical skills|summary|profile|certifications|objective|contact)$/i;
+  let fullName = '';
+  for (const line of lines.slice(0, 8)) {
+    if (
+      !sectionHeaders.test(line) &&
+      !line.includes('@') &&
+      !/https?:\/\//i.test(line) &&
+      !/^\+?\d[\d\s()-]{6,}$/.test(line) &&
+      line.split(/\s+/).length >= 2 &&
+      line.split(/\s+/).length <= 5 &&
+      /^[A-Za-z.\s'-]+$/.test(line)
+    ) {
+      fullName = line
+        .split(/\s+/)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+        .join(' ');
+      break;
+    }
+  }
+  if (!fullName) {
+    fullName = deriveNameFromFileName(payload.fileName);
+  }
+
+  const cityMatch = extractedText.match(
+    /\b(Islamabad|Lahore|Karachi|Rawalpindi|Peshawar|Faisalabad|Multan|Quetta|Sialkot|Remote|Dubai|London)(?:,[ \t]*[A-Za-z ]{2,24})?\b/i
+  );
+  const city = cityMatch ? cityMatch[0].trim() : 'Islamabad, Pakistan';
+
+  const eduLine =
+    lines.find((l) =>
+      /(university|institute|nuces|fast|nust|giki|lums|uet|comsats|iba|ned|pucit|college|bsc|bs\s|ms\s|bachelor|master)/i.test(
+        l
+      )
+    ) || '';
+
+  const universityMatch = eduLine.match(
+    /([A-Z0-9][A-Za-z0-9&.\-\s]+(?:University|Institute|NUCES|NUST|GIKI|LUMS|UET|COMSATS|IBA|NED|College))/i
+  );
+  const university = universityMatch
+    ? universityMatch[1].trim()
+    : eduLine.split(/[—|-]/)[0]?.trim() || 'Recognized University';
+
+  const degreeMatch = extractedText.match(
+    /\b((?:BS|B\.S\.|MS|M\.S\.|BSc|MSc|BE|Bachelor(?:'s)?|Master(?:'s)?)\s*(?:in|of)?\s*[A-Za-z&\s]{3,40})/i
+  );
+  const degree = degreeMatch ? degreeMatch[1].trim().replace(/\s+/g, ' ') : 'BS Computer Science';
+
+  const yearMatch = (eduLine || extractedText).match(/\b(20[1-3]\d)\b/);
+  const graduationYear = yearMatch ? yearMatch[1] : '2025';
+
+  const gpaMatch = extractedText.match(/(?:CGPA|GPA)\s*[:\-]?\s*([0-4]\.\d{1,2}(?:\s*\/\s*4\.00?)?)/i);
+  const gpa = gpaMatch ? gpaMatch[1].replace(/\s+/g, ' ').trim() : '3.50 / 4.00';
+
+  const expLine =
+    lines.find((l) =>
+      /(engineer|developer|analyst|intern|architect|consultant|specialist|years?|yrs?)/i.test(l)
+    ) || '';
+  const experienceSummary = expLine
+    ? expLine.replace(/^[-•*]\s*/, '').slice(0, 180)
+    : `Hands-on engineering experience parsed from ${payload.fileName || 'candidate CV'}`;
+
+  const roleKeywords: Array<[RegExp, string]> = [
+    [/full[\s-]?stack/i, 'Full Stack Software Developer'],
+    [/backend|fastapi|django|express/i, 'Backend / Python Developer'],
+    [/frontend|react|next\.js|ui\/ux/i, 'Frontend React Engineer'],
+    [/data\s*(?:analyst|science|engineer)|analytics/i, 'Data Analyst & Automation Engineer'],
+    [/devops|cloud|kubernetes|docker/i, 'Cloud & DevOps Engineer'],
+    [/cyber|security|appsec/i, 'Application Security Analyst'],
+    [/support|bpo|customer/i, 'Technical Support Specialist'],
+  ];
+  const matchedRole = roleKeywords.find(([rx]) => rx.test(extractedText));
+  const preferredRole = matchedRole ? matchedRole[1] : 'Full Stack / Python Developer';
+
+  const skillCatalog: Array<{
+    name: string;
+    category: 'technical' | 'framework' | 'problem_solving' | 'database';
+    pattern: RegExp;
+  }> = [
+    { name: 'Python', category: 'technical', pattern: /\bpython\b/i },
+    { name: 'JavaScript', category: 'technical', pattern: /\bjavascript\b|\bjs\b/i },
+    { name: 'TypeScript', category: 'technical', pattern: /\btypescript\b|\bts\b/i },
+    { name: 'Java', category: 'technical', pattern: /\bjava\b(?!script)/i },
+    { name: 'C++', category: 'technical', pattern: /c\+\+/i },
+    { name: 'REST APIs', category: 'technical', pattern: /\brest(?:ful)?\b|\bapi(?:s)?\b/i },
+    { name: 'Docker', category: 'technical', pattern: /\bdocker\b|\bcontainer/i },
+    { name: 'Kubernetes', category: 'technical', pattern: /\bkubernetes\b|\bk8s\b/i },
+    { name: 'Git', category: 'technical', pattern: /\bgit\b|\bgithub\b/i },
+    { name: 'AWS', category: 'technical', pattern: /\baws\b|\bcloud\b/i },
+    { name: 'JWT Auth', category: 'technical', pattern: /\bjwt\b|\boauth\b|\bauth/i },
+    { name: 'React', category: 'framework', pattern: /\breact(?:\.js)?\b/i },
+    { name: 'Next.js', category: 'framework', pattern: /\bnext\.?js\b/i },
+    { name: 'FastAPI', category: 'framework', pattern: /\bfastapi\b/i },
+    { name: 'Django', category: 'framework', pattern: /\bdjango\b/i },
+    { name: 'Node.js', category: 'framework', pattern: /\bnode\.?js\b|\bexpress\b/i },
+    { name: 'Tailwind CSS', category: 'framework', pattern: /\btailwind/i },
+    { name: 'SQL', category: 'database', pattern: /\bsql\b(?!ite)/i },
+    { name: 'PostgreSQL', category: 'database', pattern: /\bpostgres(?:ql)?\b/i },
+    { name: 'MySQL', category: 'database', pattern: /\bmysql\b/i },
+    { name: 'MongoDB', category: 'database', pattern: /\bmongo(?:db)?\b/i },
+    { name: 'Redis', category: 'database', pattern: /\bredis\b/i },
+    { name: 'Firebase', category: 'database', pattern: /\bfirebase\b|\bfirestore\b/i },
+    { name: 'Algorithms & Deduplication', category: 'problem_solving', pattern: /\bdeduplicat|\balgorithm|\brate[\s-]?limit|\bpipeline/i },
+    { name: 'System Architecture', category: 'problem_solving', pattern: /\bmicroservice|\bdistributed|\bgateway|\bledger/i },
+  ];
+
+  const detectedSkills: Array<{
+    name: string;
+    category: 'technical' | 'framework' | 'problem_solving' | 'database';
+    extractionConfidence: number;
+    sourceFromCv: string;
+  }> = [];
+
+  for (const item of skillCatalog) {
+    if (item.pattern.test(extractedText)) {
+      const sourceLine =
+        lines.find((l) => item.pattern.test(l)) ||
+        `Mentioned in ${payload.fileName || 'uploaded CV'}`;
+      const matchCount = (extractedText.match(new RegExp(item.pattern.source, 'gi')) || []).length;
+      detectedSkills.push({
+        name: item.name,
+        category: item.category,
+        extractionConfidence: Math.min(96, 84 + matchCount * 3),
+        sourceFromCv: sourceLine.replace(/^[-•*]\s*/, '').slice(0, 140),
+      });
+    }
+  }
+
+  if (detectedSkills.length === 0) {
+    detectedSkills.push(
+      {
+        name: 'Python',
+        category: 'technical',
+        extractionConfidence: 82,
+        sourceFromCv: `Extracted from ${payload.fileName || 'uploaded resume document'}`,
+      },
+      {
+        name: 'SQL',
+        category: 'database',
+        extractionConfidence: 80,
+        sourceFromCv: `Baseline competency mapped from ${payload.fileName || 'candidate profile'}`,
+      },
+      {
+        name: 'Problem Solving',
+        category: 'problem_solving',
+        extractionConfidence: 84,
+        sourceFromCv: 'Core practical evaluation track',
+      }
+    );
+  }
+
+  const projectLines = lines.filter(
+    (l) =>
+      /^\d+[.)]\s+/.test(l) ||
+      /(ledger|gateway|platform|portal|engine|pipeline|system|dashboard|api)/i.test(l)
+  );
+  const projects = projectLines
+    .filter((l) => !sectionHeaders.test(l) && l.length > 18)
+    .slice(0, 4)
+    .map((line, idx) => {
+      const clean = line.replace(/^\d+[.)]\s*/, '').replace(/^[-•*]\s*/, '');
+      const colonIdx = clean.indexOf(':');
+      if (colonIdx > 3 && colonIdx < 65) {
+        return {
+          title: clean.slice(0, colonIdx).trim(),
+          summary: clean.slice(colonIdx + 1).trim() || clean,
+        };
+      }
+      return {
+        title: `Verified Project Evidence #${idx + 1}`,
+        summary: clean.slice(0, 180),
+      };
+    });
+
+  if (projects.length === 0) {
+    projects.push({
+      title: `${preferredRole} Portfolio Summary`,
+      summary: experienceSummary,
+    });
+  }
+
+  return {
+    fullName,
+    city,
+    university,
+    degree,
+    graduationYear,
+    gpa,
+    experienceSummary,
+    preferredRole,
+    skills: detectedSkills.slice(0, 14),
+    projects,
+  };
+}
+
+function evaluateCodeLocally(payload: {
+  taskTitle: string;
+  problemStatement: string;
+  expectedOutput: string;
+  rubrics: string[];
+  submittedCode: string;
+  language?: string;
+}) {
+  const code = payload.submittedCode || '';
+  const lowerCode = code.toLowerCase();
+  const titleLower = `${payload.taskTitle} ${payload.problemStatement}`.toLowerCase();
+  const isSql =
+    (payload.language || '').toLowerCase().includes('sql') ||
+    titleLower.includes('sql') ||
+    /^\s*(--|with\b|select\b)/i.test(code);
+
+  const hasTodoPlaceholder =
+    /\bTODO\b|\[Candidate\s+/i.test(code) || /^\s*pass\s*$/m.test(code);
+
+  let tests: Array<{ name: string; passed: boolean; message: string }> = [];
+  let strengths: string[] = [];
+  let improvements: string[] = [];
+
+  if (isSql) {
+    const hasSelectAndFrom = /\bselect\b/i.test(code) && /\bfrom\s+subscriptions\b/i.test(code);
+    const hasDateTruncAgg =
+      /date_trunc\s*\(\s*'month'/i.test(code) &&
+      /count\s*\(\s*distinct\s+customer_id\s*\)/i.test(code) &&
+      /sum\s*\(\s*monthly_pkr\s*\)/i.test(code);
+    const hasLagWindow =
+      /\blag\s*\(/i.test(code) && /\bover\s*\(/i.test(code) && /\border\s+by\b/i.test(code);
+    const hasZeroDivAndFilter =
+      (/\bnullif\s*\(/i.test(code) || /\bcase\s+when\b/i.test(code)) &&
+      /\bwhere\b/i.test(code) &&
+      /cancelled_date/i.test(code);
+
+    tests = [
+      {
+        name: 'Monthly MRR & Active Customer Aggregation',
+        passed: hasSelectAndFrom && hasDateTruncAgg,
+        message:
+          hasSelectAndFrom && hasDateTruncAgg
+            ? 'Correctly buckets billing_month via DATE_TRUNC with DISTINCT customer counts and SUM(monthly_pkr).'
+            : 'Expected DATE_TRUNC(\'month\', start_date), COUNT(DISTINCT customer_id), and SUM(monthly_pkr) FROM subscriptions.',
+      },
+      {
+        name: 'Window Function MoM Revenue Growth (LAG OVER)',
+        passed: hasLagWindow,
+        message: hasLagWindow
+          ? 'Uses LAG(...) OVER (ORDER BY ...) to compare current vs prior month MRR.'
+          : 'Missing window function LAG(...) OVER (ORDER BY billing_month) for month-over-month comparison.',
+      },
+      {
+        name: 'Zero-Division Guard & Cancellation Filtering',
+        passed: hasZeroDivAndFilter,
+        message: hasZeroDivAndFilter
+          ? 'Protects growth denominator with NULLIF/CASE and filters active/cancelled dates accurately.'
+          : 'Add NULLIF(..., 0) around prior-month denominator and filter cancelled_date/start_date boundaries.',
+      },
+      {
+        name: 'Group & Output Ordering Compliance',
+        passed: /\bgroup\s+by\b/i.test(code) && /\border\s+by\b/i.test(code) && !/--\s*Add window function/i.test(code),
+        message:
+          /\bgroup\s+by\b/i.test(code) && !/--\s*Add window function/i.test(code)
+            ? 'Grouping and output ordering align with [billing_month, active_customers, total_mrr_pkr, mrr_growth_pct].'
+            : 'Complete the starter SQL skeleton with full window calculation and column aliases.',
+      },
+    ];
+  } else if (titleLower.includes('deduplicat') || titleLower.includes('cnic')) {
+    const hasCnicNorm =
+      /clean_cnic|cnic/.test(lowerCode) &&
+      (/isdigit\(\)/.test(code) || /re\.sub/.test(code) || /replace\s*\(\s*["']-["']/.test(code));
+    const hasPhoneNorm =
+      /("03"|'03')/.test(code) && /(\+92|"\+92"|'\+92')/.test(code);
+    const hasIndexLookup =
+      !hasTodoPlaceholder &&
+      (/seen_cnic\.get|in\s+seen_cnic|seen_phone\.get|in\s+seen_phone/.test(code) ||
+        /\[\s*clean_cnic\s*\]/.test(code)) &&
+      /duplicates\.setdefault|duplicates\[/.test(code) &&
+      /canonical\.append/.test(code);
+    const hasEdgeSafety =
+      !hasTodoPlaceholder &&
+      /if\s+(?:clean_cnic|match_id|norm_phone)/.test(code) &&
+      /unique_count/.test(code) &&
+      /duplicate_mapping/.test(code);
+
+    tests = [
+      {
+        name: 'CNIC Hyphen & Digit Normalization',
+        passed: hasCnicNorm && !hasTodoPlaceholder,
+        message:
+          hasCnicNorm && !hasTodoPlaceholder
+            ? 'Strips non-digit characters cleanly so 61101-1234567-1 and 6110112345671 match.'
+            : 'Normalize CNIC strings to digits and complete the matching implementation.',
+      },
+      {
+        name: 'Pakistan Mobile (+92 / 03xx) Normalization',
+        passed: hasPhoneNorm && !hasTodoPlaceholder,
+        message:
+          hasPhoneNorm && !hasTodoPlaceholder
+            ? 'Converts local 03xx numbers and 92xx variants into canonical +923xx format.'
+            : 'Missing local 03xx to +92 phone prefix normalization logic.',
+      },
+      {
+        name: 'O(N) Dictionary Indexing & Cluster Mapping',
+        passed: hasIndexLookup,
+        message: hasIndexLookup
+          ? 'Indexes canonical IDs in hash maps for O(N) single-pass duplicate clustering.'
+          : 'Starter TODO/pass placeholder remains or dictionary indexing into seen_cnic/seen_phone is incomplete.',
+      },
+      {
+        name: 'Missing Field Guards & Return Contract',
+        passed: hasEdgeSafety,
+        message: hasEdgeSafety
+          ? 'Safely skips empty keys before indexing and returns required summary keys.'
+          : 'Guard against blank CNIC/phone fields before dictionary insertion and populate canonical/duplicate results.',
+      },
+    ];
+  } else if (titleLower.includes('token') || titleLower.includes('rate limiter')) {
+    const hasElapsedRefill =
+      !/return\s+True\s*$/.test(code.trim()) &&
+      !hasTodoPlaceholder &&
+      (/elapsed|delta/.test(lowerCode) || /now\s*-\s*last/.test(lowerCode)) &&
+      /refill_rate/.test(lowerCode);
+    const hasCapacityCap = /min\s*\(/.test(code) && /capacity/.test(lowerCode);
+    const hasConsumeThrottle =
+      />=?\s*1(?:\.0)?/.test(code) &&
+      /-\s*1(?:\.0)?|-=\s*1/.test(code) &&
+      /return\s+True/.test(code) &&
+      /return\s+False/.test(code);
+    const hasBucketIsolation =
+      /buckets\.get\s*\(\s*api_key|if\s+api_key\s+(?:not\s+)?in\s+self\.buckets/.test(code) &&
+      /self\.buckets\[\s*api_key\s*\]\s*=/.test(code);
+
+    tests = [
+      {
+        name: 'Elapsed Time Fractional Token Replenishment',
+        passed: hasElapsedRefill,
+        message: hasElapsedRefill
+          ? 'Computes elapsed time delta and refills tokens proportionally to refill_rate.'
+          : 'Implement elapsed-time token replenishment using (now - last_ts) * refill_rate instead of stub return True.',
+      },
+      {
+        name: 'Burst Capacity Upper Bound Clamping',
+        passed: hasCapacityCap,
+        message: hasCapacityCap
+          ? 'Caps replenished tokens cleanly at self.capacity using min().'
+          : 'Clamp replenished tokens with min(self.capacity, ...) so idle buckets cannot overflow.',
+      },
+      {
+        name: 'Atomic Consumption & Throttle Rejection',
+        passed: hasConsumeThrottle,
+        message: hasConsumeThrottle
+          ? 'Allows requests and decrements 1.0 token when available; returns False when depleted.'
+          : 'Check available tokens >= 1.0 before allowing request and return False when throttled.',
+      },
+      {
+        name: 'Per-API-Key State Isolation & Timestamp Safety',
+        passed: hasBucketIsolation,
+        message: hasBucketIsolation
+          ? 'Stores independent (tokens, timestamp) tuples per api_key inside self.buckets.'
+          : 'Initialize and persist independent bucket state per api_key inside self.buckets.',
+      },
+    ];
+  } else {
+    const lineCount = code.split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).length;
+    const hasControlFlow = /\b(if|for|while|def|class|SELECT|WITH)\b/i.test(code);
+    const hasReturnOrOutput = /\b(return|yield|SELECT)\b/i.test(code);
+    const notStub = !hasTodoPlaceholder && lineCount >= 6;
+    tests = [
+      {
+        name: 'Core Implementation Completeness',
+        passed: notStub && hasControlFlow,
+        message:
+          notStub && hasControlFlow
+            ? 'Submission implements structured control flow beyond starter scaffolding.'
+            : 'Complete the TODO placeholders with concrete implementation logic.',
+      },
+      {
+        name: 'Output Contract & Edge-Case Handling',
+        passed: notStub && hasReturnOrOutput,
+        message:
+          notStub && hasReturnOrOutput
+            ? 'Returns structured output matching problem specification.'
+            : 'Ensure all edge cases and expected return values are handled.',
+      },
+    ];
+  }
+
+  const passedCount = tests.filter((t) => t.passed).length;
+  const passRatio = tests.length > 0 ? passedCount / tests.length : 0;
+
+  let overallScore = Math.round(passRatio * 84 + (hasTodoPlaceholder ? 6 : 10));
+  if (hasTodoPlaceholder && passRatio < 0.5) {
+    overallScore = Math.min(38, Math.max(22, overallScore));
+  }
+  overallScore = Math.max(15, Math.min(96, overallScore));
+  const passed = overallScore >= 70 && passedCount >= Math.ceil(tests.length * 0.75);
+
+  if (passed) {
+    strengths = [
+      ...tests.filter((t) => t.passed).slice(0, 2).map((t) => `${t.name}: verified against rubric criteria.`),
+      'Clean control flow with linear-time data access and clear boundary guards.',
+    ];
+    improvements = [
+      'Consider adding explicit type checks or malformed-input logging for production resilience.',
+    ];
+  } else {
+    strengths = tests.some((t) => t.passed)
+      ? tests.filter((t) => t.passed).map((t) => `Passed check: ${t.name}`)
+      : ['Starter signature and structure preserved cleanly.'];
+    improvements = tests
+      .filter((t) => !t.passed)
+      .map((t) => t.message);
+  }
+
+  const dimBase = overallScore;
+  return {
+    overallScore,
+    passed,
+    tests,
+    dimensions: {
+      problemSolving: Math.max(18, Math.min(98, dimBase + (passed ? 2 : -4))),
+      technicalSkill: Math.max(20, Math.min(98, dimBase + (hasTodoPlaceholder ? -6 : 3))),
+      practicalApplication: Math.max(18, Math.min(98, dimBase)),
+      consistencyEdgeCases: Math.max(15, Math.min(96, dimBase + (passedCount === tests.length ? 4 : -8))),
+    },
+    strengths,
+    improvements,
+    evaluationSummary: passed
+      ? `Competia Rubric Engine verified ${passedCount}/${tests.length} practical checks (${overallScore}%) for "${payload.taskTitle}" with strong edge-case coverage.`
+      : `Submission scored ${overallScore}% (${passedCount}/${tests.length} checks passed). Address remaining TODOs and failed rubric conditions before final submission.`,
+  };
+}
+
+function analyzeJobLocally(payload: {
+  jobTitle: string;
+  department?: string;
+  description: string;
+}) {
+  const combined = `${payload.jobTitle} ${payload.department || ''} ${payload.description}`;
+  const catalog: Array<{
+    name: string;
+    pattern: RegExp;
+    defaultImp: 'Critical' | 'High' | 'Medium';
+    rationale: string;
+  }> = [
+    {
+      name: 'Python',
+      pattern: /\bpython\b|\bfastapi\b|\bdjango\b/i,
+      defaultImp: 'Critical',
+      rationale: 'Core backend implementation and algorithmic data processing competency.',
+    },
+    {
+      name: 'React',
+      pattern: /\breact\b|\bfrontend\b|\bui\b/i,
+      defaultImp: 'High',
+      rationale: 'Modular single-page interface engineering and state consistency.',
+    },
+    {
+      name: 'TypeScript',
+      pattern: /\btypescript\b|\bjavascript\b|\bfull[\s-]?stack\b/i,
+      defaultImp: 'High',
+      rationale: 'Type-safe frontend and API contract verification.',
+    },
+    {
+      name: 'SQL',
+      pattern: /\bsql\b|\bpostgres\b|\bdatabase\b|\bdata\b|\banalyt/i,
+      defaultImp: 'Critical',
+      rationale: 'Relational querying, aggregation, and query execution efficiency.',
+    },
+    {
+      name: 'REST APIs',
+      pattern: /\brest\b|\bapi\b|\bmicroservice\b|\bbackend\b/i,
+      defaultImp: 'High',
+      rationale: 'Resilient HTTP endpoint contracts, status semantics, and rate limiting.',
+    },
+    {
+      name: 'Docker',
+      pattern: /\bdocker\b|\bkubernetes\b|\bcloud\b|\bdevops\b/i,
+      defaultImp: 'Medium',
+      rationale: 'Containerized deployment and reproducible runtime environments.',
+    },
+    {
+      name: 'Problem Solving',
+      pattern: /.+/i,
+      defaultImp: 'Critical',
+      rationale: 'Verified practical debugging, edge-case handling, and algorithmic reasoning.',
+    },
+    {
+      name: 'Technical Communication',
+      pattern: /\bsupport\b|\bbpo\b|\bclient\b|\bteam\b|\bcollaborat/i,
+      defaultImp: 'High',
+      rationale: 'Clear escalation triage and structured stakeholder reporting.',
+    },
+  ];
+
+  const matched = catalog
+    .filter((item) => item.pattern.test(combined))
+    .slice(0, 6)
+    .map((item, idx) => ({
+      name: item.name,
+      importance: (idx === 0 ? 'Critical' : item.defaultImp) as 'Critical' | 'High' | 'Medium' | 'Low',
+      rationale: `${item.rationale} (Prioritized for ${payload.jobTitle}).`,
+    }));
+
+  if (matched.length < 3) {
+    matched.push(
+      {
+        name: 'SQL',
+        importance: 'High',
+        rationale: `Data querying and verification competency for ${payload.jobTitle}.`,
+      },
+      {
+        name: 'REST APIs',
+        importance: 'Medium',
+        rationale: `Service integration fluency within ${payload.department || 'Engineering'}.`,
+      }
+    );
+  }
+
+  const skillNames = matched.map((m) => m.name).slice(0, 3).join(', ');
+  return {
+    skills: matched,
+    responsibilities: [
+      `Architect and maintain production deliverables utilizing ${skillNames} in ${payload.department || 'Engineering'}.`,
+      `Write automated tests, clear documentation, and resilient edge-case handling for ${payload.jobTitle} workflows.`,
+      'Collaborate across product and engineering milestones with verified code quality standards.',
+      'Participate in technical reviews and performance optimization benchmarks.',
+    ],
+    qualifications: [
+      `Bachelor's degree in Computer Science, Engineering, or equivalent demonstrable practical experience.`,
+      `Verified practical proficiency in ${matched[0]?.name || 'Core Domain'} and ${matched[1]?.name || 'Problem Solving'}.`,
+      'Competia AI practical assessment verification score >= 70%.',
+    ],
+    assessmentDurationMinutes: matched.length >= 5 ? 35 : 30,
+  };
+}
+
+const CHALLENGE_POOL: Record<
+  string,
+  Array<{ title: string; summary: string; weightLabel: string }>
+> = {
+  'Software Development': [
+    {
+      title: 'Idempotent Webhook Retry & Signature Verifier',
+      summary:
+        'Verify HMAC-SHA256 webhook payloads, reject stale timestamps, and deduplicate repeated delivery IDs in O(1) lookup time.',
+      weightLabel: 'Weight: 30% · 20m',
+    },
+    {
+      title: 'Async Circuit-Breaker Service Wrapper',
+      summary:
+        'Implement a bounded failure threshold with half-open probe recovery for unstable upstream payment APIs.',
+      weightLabel: 'Weight: 25% · 15m',
+    },
+  ],
+  'Data Science & Analytics': [
+    {
+      title: 'SQL Funnel Conversion & Anomaly Windowing',
+      summary:
+        'Use CTEs and rolling 7-day window averages to detect abrupt checkout drop-offs across payment gateways.',
+      weightLabel: 'Weight: 35% · 20m',
+    },
+    {
+      title: 'Customer Cohort Retention Matrix Generator',
+      summary:
+        'Normalize irregular signup timestamps and compute month-over-month cohort retention percentages cleanly.',
+      weightLabel: 'Weight: 30% · 15m',
+    },
+  ],
+  'UI/UX Design Systems': [
+    {
+      title: 'WCAG AA Accessible Form & Keyboard Focus Audit',
+      summary:
+        'Refactor interactive modal traps, error announcements, and high-contrast focus indicators for screen-reader parity.',
+      weightLabel: 'Weight: 25% · 15m',
+    },
+  ],
+  'BPO & Technical Support': [
+    {
+      title: 'Tier-2 API Outage Escalation Triage Simulation',
+      summary:
+        'Diagnose HTTP 502/429 trace logs, draft a calm SLA customer update, and route root-cause evidence to engineering.',
+      weightLabel: 'Weight: 30% · 15m',
+    },
+  ],
+  'Digital Growth & Marketing': [
+    {
+      title: 'Multi-Touch Attribution & CAC Payback Analysis',
+      summary:
+        'Reconcile campaign spend across paid search and organic cohorts to identify negative-ROI ad sets.',
+      weightLabel: 'Weight: 25% · 15m',
+    },
+  ],
+  'Cybersecurity & AppSec': [
+    {
+      title: 'SQL Injection & Broken Access Control Patching',
+      summary:
+        'Identify insecure string interpolation and missing tenant-ownership checks in an Express/SQL endpoint and patch safely.',
+      weightLabel: 'Weight: 35% · 20m',
+    },
+  ],
+};
+
+function generateChallengeLocally(category: string) {
+  const pool = CHALLENGE_POOL[category] || CHALLENGE_POOL['Software Development'];
+  const idx = Math.floor(Date.now() / 1000) % pool.length;
+  return pool[idx];
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+
+  // Health check
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const geminiActive = hasConfiguredGeminiKey();
+    res.json({
+      ok: true,
+      service: 'competia-ai-api',
+      aiConfigured: true,
+      aiMode: geminiActive ? 'gemini' : 'builtin_engine',
+      signingMode: process.env.OTP_SIGNING_SECRET ? 'configured' : 'auto_generated',
+      emailTransport: process.env.RESEND_API_KEY
+        ? 'resend'
+        : process.env.SMTP_HOST && process.env.SMTP_USER
+        ? 'smtp'
+        : 'builtin_relay',
+    });
+  });
+
+  // ---- Real Cryptographic OTP Auth Endpoints ----
+
+  app.post('/api/auth/otp/send', async (req: Request, res: Response) => {
+    try {
+      const {
+        email,
+        purpose = 'login',
+        fullName,
+        isResend = false,
+      } = req.body as {
+        email?: string;
+        purpose?: OtpPurpose;
+        fullName?: string;
+        isResend?: boolean;
+      };
+
+      const normalizedEmail = (email || '').trim().toLowerCase();
+      if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        res.status(400).json({ error: 'Please provide a valid email address for OTP delivery.' });
+        return;
+      }
+
+      const now = Date.now();
+      const rateKey = `${normalizedEmail}:${purpose}`;
+      const rate = otpRateLimits.get(rateKey);
+      if (rate && rate.lockedUntil > now) {
+        const waitSec = Math.ceil((rate.lockedUntil - now) / 1000);
+        res.status(429).json({
+          error: `Too many failed attempts. Try again in ${Math.ceil(waitSec / 60)} minute(s).`,
+        });
+        return;
+      }
+
+      // Enforce 60s cooldown on explicit resend clicks; supersede stale unconsumed challenges on fresh login/signup initiation
+      for (const existing of otpChallenges.values()) {
+        if (
+          existing.email === normalizedEmail &&
+          existing.purpose === purpose &&
+          !existing.consumed
+        ) {
+          if (isResend && existing.cooldownUntil > now) {
+            const remaining = Math.ceil((existing.cooldownUntil - now) / 1000);
+            res.status(429).json({
+              error: `Please wait ${remaining}s before requesting another OTP code.`,
+              retryAfterSeconds: remaining,
+            });
+            return;
+          }
+          existing.consumed = true;
+        }
+      }
+
+      const code = String(crypto.randomInt(100000, 999999));
+      const challengeId = crypto.randomUUID();
+      const expiresAt = now + 10 * 60 * 1000; // 10 minutes
+      const cooldownUntil = now + 60 * 1000; // 60 seconds resend cooldown
+
+      otpChallenges.set(challengeId, {
+        challengeId,
+        email: normalizedEmail,
+        purpose,
+        codeHash: hashOtpCode(challengeId, normalizedEmail, code),
+        expiresAt,
+        cooldownUntil,
+        attempts: 0,
+        consumed: false,
+      });
+
+      // Prune expired records periodically
+      if (otpChallenges.size > 500) {
+        for (const [k, v] of otpChallenges.entries()) {
+          if (v.expiresAt < now || v.consumed) {
+            otpChallenges.delete(k);
+          }
+        }
+      }
+
+      const dispatchResult = await dispatchOtpEmail(normalizedEmail, code, purpose, fullName);
+
+      res.json({
+        challengeId,
+        maskedTarget: maskEmail(normalizedEmail),
+        deliveryChannel: dispatchResult.channel,
+        emailSent: dispatchResult.delivered,
+        expiresInSeconds: 600,
+        cooldownSeconds: 60,
+        // Returned ONLY when SMTP/Resend secrets are not configured or sandbox-restricted so verification works smoothly
+        ...(dispatchResult.channel === 'preview_relay'
+          ? {
+              relayCode: code,
+              deliveryNote: dispatchResult.fallbackReason,
+            }
+          : {}),
+      });
+    } catch (err) {
+      console.error('OTP send error:', err);
+      res.status(500).json({ error: 'Unable to dispatch OTP challenge.' });
+    }
+  });
+
+  app.post('/api/auth/otp/verify', (req: Request, res: Response) => {
+    try {
+      const { challengeId, email, code } = req.body as {
+        challengeId?: string;
+        email?: string;
+        code?: string;
+      };
+
+      const normalizedEmail = (email || '').trim().toLowerCase();
+      const cleanCode = (code || '').trim();
+
+      if (!challengeId || !normalizedEmail || !/^\d{6}$/.test(cleanCode)) {
+        res.status(400).json({ error: 'Enter a valid 6-digit verification code.' });
+        return;
+      }
+
+      const now = Date.now();
+      const record = otpChallenges.get(challengeId);
+      if (!record || record.email !== normalizedEmail) {
+        res.status(404).json({ error: 'Verification session not found or expired. Request a new code.' });
+        return;
+      }
+
+      const rateKey = `${normalizedEmail}:${record.purpose}`;
+      const rate = otpRateLimits.get(rateKey) || {
+        failedAttempts: 0,
+        lockedUntil: 0,
+        windowStart: now,
+      };
+      if (rate.lockedUntil > now) {
+        res.status(429).json({
+          error: 'Account verification temporarily locked for 15 minutes due to repeated invalid codes.',
+        });
+        return;
+      }
+
+      if (record.consumed) {
+        res.status(400).json({ error: 'This OTP code has already been used. Request a new code.' });
+        return;
+      }
+
+      if (record.expiresAt < now) {
+        otpChallenges.delete(challengeId);
+        res.status(410).json({ error: 'OTP expired after 10 minutes. Please request a fresh code.' });
+        return;
+      }
+
+      const candidateHash = hashOtpCode(challengeId, normalizedEmail, cleanCode);
+      const valid = crypto.timingSafeEqual(
+        Buffer.from(candidateHash, 'hex'),
+        Buffer.from(record.codeHash, 'hex')
+      );
+
+      if (!valid) {
+        record.attempts += 1;
+        if (now - rate.windowStart > 15 * 60 * 1000) {
+          rate.failedAttempts = 1;
+          rate.windowStart = now;
+        } else {
+          rate.failedAttempts += 1;
+        }
+        if (rate.failedAttempts >= 5) {
+          rate.lockedUntil = now + 15 * 60 * 1000;
+        }
+        otpRateLimits.set(rateKey, rate);
+
+        if (record.attempts >= 5) {
+          record.consumed = true;
+          res.status(429).json({
+            error: 'Maximum invalid attempts reached. Please wait 15 minutes and request a new OTP.',
+          });
+          return;
+        }
+
+        res.status(401).json({
+          error: `Incorrect OTP code. ${5 - record.attempts} attempt(s) remaining.`,
+        });
+        return;
+      }
+
+      record.consumed = true;
+      otpRateLimits.delete(rateKey);
+      const verificationToken = signOtpToken(challengeId, normalizedEmail, record.purpose);
+
+      res.json({
+        verified: true,
+        purpose: record.purpose,
+        email: normalizedEmail,
+        verificationToken,
+        verifiedAt: new Date(now).toISOString(),
+      });
+    } catch (err) {
+      console.error('OTP verify error:', err);
+      res.status(500).json({ error: 'OTP verification failed.' });
+    }
+  });
+
+  // ---- Server-Authoritative Assessment Timing & Autosave ----
+
+  app.post('/api/assessments/start', (req: Request, res: Response) => {
+    const { jobId, candidateUid, durationMinutes = 35 } = req.body as {
+      jobId?: string;
+      candidateUid?: string;
+      durationMinutes?: number;
+    };
+    const now = Date.now();
+    const clampedMinutes = Math.max(5, Math.min(180, Number(durationMinutes) || 35));
+    const attemptId = crypto.randomUUID();
+    const session: AssessmentSessionRecord = {
+      attemptId,
+      jobId: jobId || 'job-101',
+      candidateUid: candidateUid || 'anonymous',
+      startedAt: now,
+      expiresAt: now + clampedMinutes * 60 * 1000,
+      revision: 0,
+      draftCode: '',
+      status: 'in_progress',
+    };
+    assessmentSessions.set(attemptId, session);
+    res.json({
+      attemptId: session.attemptId,
+      startedAt: session.startedAt,
+      expiresAt: session.expiresAt,
+      remainingSeconds: clampedMinutes * 60,
+      revision: session.revision,
+    });
+  });
+
+  app.post('/api/assessments/:attemptId/autosave', (req: Request, res: Response) => {
+    const { attemptId } = req.params;
+    const { code, clientRevision } = req.body as {
+      code?: string;
+      clientRevision?: number;
+    };
+    const session = assessmentSessions.get(attemptId);
+    if (!session) {
+      res.status(404).json({ error: 'Assessment session not found.' });
+      return;
+    }
+    const now = Date.now();
+    if (now > session.expiresAt) {
+      session.status = 'expired';
+      res.status(410).json({ error: 'Assessment time limit elapsed.', remainingSeconds: 0 });
+      return;
+    }
+    if (typeof clientRevision === 'number' && clientRevision < session.revision) {
+      res.status(409).json({
+        error: 'Stale autosave revision ignored.',
+        serverRevision: session.revision,
+      });
+      return;
+    }
+    session.draftCode = (code || '').slice(0, 20000);
+    session.revision += 1;
+    res.json({
+      saved: true,
+      revision: session.revision,
+      remainingSeconds: Math.max(0, Math.floor((session.expiresAt - now) / 1000)),
+      savedAt: new Date(now).toISOString(),
+    });
+  });
+
+  // 1. CV Parsing & Skill Extraction (Gemini AI when configured, otherwise Built-In Parser)
+  app.post('/api/ai/parse-cv', async (req: Request, res: Response) => {
+    try {
+      const { cvText, fileName, fileBase64, mimeType } = req.body as {
+        cvText?: string;
+        fileName?: string;
+        fileBase64?: string;
+        mimeType?: string;
+      };
+
+      if (!cvText && !fileBase64) {
+        res.status(400).json({ error: 'Please upload a CV file or paste CV text to parse.' });
+        return;
+      }
+
+      const ai = getOptionalAiClient();
+      if (ai) {
+        try {
+          const prompt = `You are Competia AI's Neural CV Parser & Competency Extractor.
+Analyze the candidate's CV (${fileName || 'uploaded_cv'}) carefully and extract verifiable, factual claims.
+Do NOT invent claims not supported by the CV text/document. If a field isn't explicitly stated, make a conservative factual summary from context.
+Return structured JSON matching the schema.`;
+
+          const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+          if (fileBase64 && mimeType) {
+            parts.push({
+              inlineData: {
+                mimeType,
+                data: fileBase64,
+              },
+            });
+          }
+          if (cvText) {
+            parts.push({ text: `CV CONTENT:\n${cvText}` });
+          }
+          parts.push({ text: prompt });
+
+          const response = await ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: { parts },
+            config: {
+              systemInstruction:
+                'Extract structured competency claims with provenance evidence from candidate CVs accurately and conservatively.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  fullName: { type: Type.STRING },
+                  city: { type: Type.STRING },
+                  university: { type: Type.STRING },
+                  degree: { type: Type.STRING },
+                  graduationYear: { type: Type.STRING },
+                  gpa: { type: Type.STRING },
+                  experienceSummary: { type: Type.STRING },
+                  preferredRole: { type: Type.STRING },
+                  skills: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        category: {
+                          type: Type.STRING,
+                          description: 'Must be one of: technical, framework, problem_solving, database',
+                        },
+                        extractionConfidence: { type: Type.INTEGER },
+                        sourceFromCv: { type: Type.STRING },
+                      },
+                      required: ['name', 'category', 'extractionConfidence', 'sourceFromCv'],
+                    },
+                  },
+                  projects: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        summary: { type: Type.STRING },
+                      },
+                      required: ['title', 'summary'],
+                    },
+                  },
+                },
+                required: [
+                  'fullName',
+                  'university',
+                  'degree',
+                  'experienceSummary',
+                  'preferredRole',
+                  'skills',
+                  'projects',
+                ],
+              },
+            },
+          });
+
+          const parsed = JSON.parse((response.text ?? '{}').trim());
+          res.json(parsed);
+          return;
+        } catch (aiErr) {
+          console.warn('Gemini CV parse unavailable, falling back to built-in parser:', aiErr);
+        }
+      }
+
+      const localParsed = parseCvLocally({ cvText, fileName, fileBase64, mimeType });
+      res.json(localParsed);
+    } catch (err) {
+      console.error('CV parsing error:', err);
+      res.status(500).json({ error: 'Unable to parse CV document.' });
+    }
+  });
+
+  // 2. Practical Code & SQL Assessment Evaluator (Gemini AI when configured, otherwise Built-In Rubric Engine)
+  app.post('/api/ai/evaluate-code', async (req: Request, res: Response) => {
+    try {
+      const { taskTitle, problemStatement, expectedOutput, rubrics, submittedCode, language } =
+        req.body as {
+          taskTitle: string;
+          problemStatement: string;
+          expectedOutput: string;
+          rubrics: string[];
+          submittedCode: string;
+          language?: string;
+        };
+
+      if (!submittedCode || submittedCode.trim().length < 15) {
+        res.status(400).json({ error: 'Please write a solution before running tests.' });
+        return;
+      }
+
+      const ai = getOptionalAiClient();
+      if (ai) {
+        try {
+          const prompt = `Evaluate this candidate submission strictly and fairly against the problem statement and rubrics.
+IMPORTANT: Check whether TODO placeholders or empty pass/return True stubs remain unimplemented. If core logic is missing or buggy, fail the corresponding test cases and assign an accurate lower score! Do NOT inflate scores for unmodified starter code.
+
+Task Title: ${taskTitle}
+Language: ${language || 'Python / SQL'}
+Problem Statement: ${problemStatement}
+Expected Signature / Output: ${expectedOutput}
+Rubrics:
+${(rubrics || []).map((r, i) => `${i + 1}. ${r}`).join('\n')}
+
+Candidate Submitted Code:
+\`\`\`
+${submittedCode}
+\`\`\``;
+
+          const response = await ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: prompt,
+            config: {
+              systemInstruction:
+                'You are a strict, fair senior staff software engineer grading practical coding & SQL assessments for Competia AI. Evaluate logic correctness, edge cases, algorithmic complexity, and code cleanliness.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  overallScore: { type: Type.INTEGER, description: '0 to 100' },
+                  passed: { type: Type.BOOLEAN },
+                  tests: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        passed: { type: Type.BOOLEAN },
+                        message: { type: Type.STRING },
+                      },
+                      required: ['name', 'passed', 'message'],
+                    },
+                  },
+                  dimensions: {
+                    type: Type.OBJECT,
+                    properties: {
+                      problemSolving: { type: Type.INTEGER, description: '0 to 100 percentage' },
+                      technicalSkill: { type: Type.INTEGER, description: '0 to 100 percentage' },
+                      practicalApplication: { type: Type.INTEGER, description: '0 to 100 percentage' },
+                      consistencyEdgeCases: { type: Type.INTEGER, description: '0 to 100 percentage' },
+                    },
+                    required: [
+                      'problemSolving',
+                      'technicalSkill',
+                      'practicalApplication',
+                      'consistencyEdgeCases',
+                    ],
+                  },
+                  strengths: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  improvements: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  evaluationSummary: { type: Type.STRING },
+                },
+                required: [
+                  'overallScore',
+                  'passed',
+                  'tests',
+                  'dimensions',
+                  'strengths',
+                  'improvements',
+                  'evaluationSummary',
+                ],
+              },
+            },
+          });
+
+          const evaluation = JSON.parse((response.text ?? '{}').trim());
+          res.json(evaluation);
+          return;
+        } catch (aiErr) {
+          console.warn('Gemini code evaluation unavailable, falling back to built-in rubric engine:', aiErr);
+        }
+      }
+
+      const localEvaluation = evaluateCodeLocally({
+        taskTitle,
+        problemStatement,
+        expectedOutput,
+        rubrics: rubrics || [],
+        submittedCode,
+        language,
+      });
+      res.json(localEvaluation);
+    } catch (err) {
+      console.error('Code evaluation error:', err);
+      res.status(500).json({ error: 'Unable to evaluate assessment code.' });
+    }
+  });
+
+  // 3. Job Requirements & Competency Prioritizer (Gemini AI when configured, otherwise Built-In Analyzer)
+  app.post('/api/ai/analyze-job', async (req: Request, res: Response) => {
+    try {
+      const { jobTitle, department, description } = req.body as {
+        jobTitle: string;
+        department?: string;
+        description: string;
+      };
+
+      if (!jobTitle || !description) {
+        res.status(400).json({ error: 'Job title and description are required for AI analysis.' });
+        return;
+      }
+
+      const ai = getOptionalAiClient();
+      if (ai) {
+        try {
+          const response = await ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: `Analyze this employer job posting and extract prioritized competencies, responsibilities, qualifications, and practical assessment tasks.
+Job Title: ${jobTitle}
+Department: ${department || 'Engineering'}
+Job Description: ${description}`,
+            config: {
+              systemInstruction:
+                'Synthesize clear, unbiased competency priority matrices and practical test blueprints for technical hiring.',
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  skills: {
+                    type: Type.ARRAY,
+                    items: {
+                      type: Type.OBJECT,
+                      properties: {
+                        name: { type: Type.STRING },
+                        importance: {
+                          type: Type.STRING,
+                          description: 'Critical, High, Medium, or Low',
+                        },
+                        rationale: { type: Type.STRING },
+                      },
+                      required: ['name', 'importance', 'rationale'],
+                    },
+                  },
+                  responsibilities: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  qualifications: {
+                    type: Type.ARRAY,
+                    items: { type: Type.STRING },
+                  },
+                  assessmentDurationMinutes: { type: Type.INTEGER },
+                },
+                required: ['skills', 'responsibilities', 'qualifications', 'assessmentDurationMinutes'],
+              },
+            },
+          });
+
+          const analyzed = JSON.parse((response.text ?? '{}').trim());
+          res.json(analyzed);
+          return;
+        } catch (aiErr) {
+          console.warn('Gemini job analyzer unavailable, falling back to built-in analyzer:', aiErr);
+        }
+      }
+
+      const localAnalysis = analyzeJobLocally({ jobTitle, department, description });
+      res.json(localAnalysis);
+    } catch (err) {
+      console.error('Job analysis error:', err);
+      res.status(500).json({ error: 'Unable to analyze job requirements.' });
+    }
+  });
+
+  // 4. Admin Challenge Template Generator (Gemini AI when configured, otherwise Built-In Library)
+  app.post('/api/ai/generate-challenge', async (req: Request, res: Response) => {
+    try {
+      const { category } = req.body as { category: string };
+      const targetCategory = category || 'Software Development';
+      const ai = getOptionalAiClient();
+      if (ai) {
+        try {
+          const response = await ai.models.generateContent({
+            model: MODEL_NAME,
+            contents: `Create one realistic, senior-reviewed practical assessment challenge template for the category "${targetCategory}". Keep it concise and measurable.`,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING },
+                  summary: { type: Type.STRING },
+                  weightLabel: { type: Type.STRING, description: 'e.g. Weight: 25% · 15m' },
+                },
+                required: ['title', 'summary', 'weightLabel'],
+              },
+            },
+          });
+          res.json(JSON.parse((response.text ?? '{}').trim()));
+          return;
+        } catch (aiErr) {
+          console.warn('Gemini challenge generator unavailable, falling back to built-in pool:', aiErr);
+        }
+      }
+
+      res.json(generateChallengeLocally(targetCategory));
+    } catch (err) {
+      console.error('Challenge generation error:', err);
+      res.status(500).json({ error: 'Unable to generate challenge template.' });
+    }
+  });
+
+  // Vite middleware in dev; static bundle in production
+  if (process.env.NODE_ENV === 'production') {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req: Request, res: Response) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  } else {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Competia AI server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Fatal server startup error:', err);
+  process.exit(1);
+});

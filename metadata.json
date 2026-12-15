@@ -1,0 +1,8 @@
+{
+  "name": "Remix Competia AI",
+  "description": "AI-Powered Competency Intelligence, Real-World Assessment and Candidate Confidence Scoring FYP Platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

@@ -1,0 +1,692 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Role and verification status metadata for a signed-in Competia AI user (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["candidate", "employer", "admin"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Suspended", "Pending Review"]
+        },
+        "otpVerified": {
+          "type": "boolean"
+        },
+        "companyId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Privileged administrator marker document managed exclusively by verified administrators.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record containing verified email and optional phone number.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "CompanyProfile": {
+      "title": "CompanyProfile",
+      "description": "Employer corporate profile, subscription plan tier, and assessment credit balance.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "industry": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "companySize": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "website": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "hrContact": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "hrEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "hrPhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["basic", "pro", "enterprise"]
+        },
+        "creditsRemaining": {
+          "type": "number"
+        },
+        "monthlyCreditsLimit": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "companyName", "planTier", "creditsRemaining", "createdAt", "updatedAt"]
+    },
+    "CandidateWorkspace": {
+      "title": "CandidateWorkspace",
+      "description": "Persistent candidate competency profile, skills taxonomy, and confidence score metrics.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "city": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "university": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "degree": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "graduationYear": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "gpa": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "experience": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "preferredRole": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "cvFileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "cvFileSize": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "confidenceScore": {
+          "type": "number"
+        },
+        "verifiedCount": {
+          "type": "number"
+        },
+        "technicalSkills": {
+          "type": "array",
+          "maxLength": 40
+        },
+        "skills": {
+          "type": "array",
+          "maxLength": 40
+        },
+        "breakdown": {
+          "type": "object"
+        },
+        "passportId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "fullName", "preferredRole", "confidenceScore", "verifiedCount", "createdAt", "updatedAt"]
+    },
+    "PassportCredential": {
+      "title": "PassportCredential",
+      "description": "Publicly verifiable digital Competia Passport credential (no sensitive PII, revocable).",
+      "type": "object",
+      "properties": {
+        "passportId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "candidateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "preferredRole": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "university": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "confidenceScore": {
+          "type": "number"
+        },
+        "verifiedSkills": {
+          "type": "array",
+          "maxLength": 20
+        },
+        "sha256Hash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "issuedLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "revoked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["passportId", "ownerId", "candidateName", "confidenceScore", "sha256Hash", "createdAt", "updatedAt"]
+    },
+    "JobVacancy": {
+      "title": "JobVacancy",
+      "description": "Employer-created job vacancy with AI-prioritized skills and practical assessment spec.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "company": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "type": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "salaryRange": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "requiredSkills": {
+          "type": "array",
+          "maxLength": 20
+        },
+        "responsibilities": {
+          "type": "array",
+          "maxLength": 20
+        },
+        "qualifications": {
+          "type": "array",
+          "maxLength": 20
+        },
+        "assessmentDurationMinutes": {
+          "type": "number"
+        },
+        "applicantsCount": {
+          "type": "number"
+        },
+        "postedDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Open", "Closed", "Draft"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "company", "location", "description", "assessmentDurationMinutes", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Candidate job application tied to practical assessment evaluation and employer hiring status.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "employerOwnerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "jobId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "company": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "candidateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "appliedDate": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "Applied",
+            "Assessment Pending",
+            "Assessment Completed",
+            "Under HR Review",
+            "Shortlisted",
+            "Interview Scheduled",
+            "Hired",
+            "Rejected",
+            "Withdrawn",
+            "Closed"
+          ]
+        },
+        "assessmentScore": {
+          "type": "number"
+        },
+        "confidenceScore": {
+          "type": "number"
+        },
+        "submittedCode": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "evaluationSummary": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "breakdown": {
+          "type": "object"
+        },
+        "verifiedSkillsSnapshot": {
+          "type": "array",
+          "maxLength": 20
+        },
+        "interviewDetails": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "jobId", "jobTitle", "company", "candidateName", "status", "createdAt", "updatedAt"]
+    },
+    "AssessmentRule": {
+      "title": "AssessmentRule",
+      "description": "Admin-governed practical challenge templates and rubric configuration.",
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "weightLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Verified In Production", "Active", "Pending Audit"]
+        },
+        "createdBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["category", "title", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "EscalatedCase": {
+      "title": "EscalatedCase",
+      "description": "Human-in-the-loop moderator audit queue entry (zero automated rejection).",
+      "type": "object",
+      "properties": {
+        "candidateName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "assessmentTitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "flagReason": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "aiConfidence": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Review Required", "Approved", "Interview Requested"]
+        },
+        "resolvedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["candidateName", "assessmentTitle", "flagReason", "aiConfidence", "status", "createdAt", "updatedAt"]
+    },
+    "NotificationRecord": {
+      "title": "NotificationRecord",
+      "description": "Real-time user-scoped notification stream for assessments, applications, and hiring decisions.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "category": {
+          "type": "string",
+          "enum": ["assessment", "application", "verification", "audit", "hiring"]
+        },
+        "targetScreen": {
+          "type": "number"
+        },
+        "unread": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientId", "senderId", "title", "description", "category", "targetScreen", "unread", "createdAt", "updatedAt"]
+    },
+    "BillingRecord": {
+      "title": "BillingRecord",
+      "description": "Employer subscription and credit top-up ledger record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "planTier": {
+          "type": "string",
+          "enum": ["basic", "pro", "enterprise"]
+        },
+        "amountPkr": {
+          "type": "number"
+        },
+        "creditsAdded": {
+          "type": "number"
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["jazzcash", "easypaisa", "card"]
+        },
+        "referenceCode": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Recorded (Manual/Simulated)", "Confirmed"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "companyName", "planTier", "amountPkr", "creditsAdded", "paymentMethod", "referenceCode", "status", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Administrator privilege markers managed exclusively by admins."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User role, verification state, and non-PII status metadata."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII contact data readable/writable only by owner or admin."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyProfile" },
+      "description": "Employer company workspace profile and assessment credit balance."
+    },
+    "/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/CandidateWorkspace" },
+      "description": "Candidate profile, skills matrix, and explainable confidence breakdown."
+    },
+    "/passports/{passportId}": {
+      "schema": { "$ref": "#/entities/PassportCredential" },
+      "description": "Verifiable public digital competency passport credentials."
+    },
+    "/jobs/{jobId}": {
+      "schema": { "$ref": "#/entities/JobVacancy" },
+      "description": "Job vacancies published by employers."
+    },
+    "/applications/{applicationId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Candidate job applications, practical assessment evaluations, and employer hiring actions."
+    },
+    "/assessmentRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AssessmentRule" },
+      "description": "Admin-managed practical challenge bank and rubrics."
+    },
+    "/escalatedCases/{caseId}": {
+      "schema": { "$ref": "#/entities/EscalatedCase" },
+      "description": "Human moderator audit queue for AI escalations."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/NotificationRecord" },
+      "description": "Real-time notifications scoped by recipientId."
+    },
+    "/billingRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/BillingRecord" },
+      "description": "Employer billing and credit top-up ledger records."
+    }
+  }
+}

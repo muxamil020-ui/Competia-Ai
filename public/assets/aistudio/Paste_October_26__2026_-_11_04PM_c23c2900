@@ -1,0 +1,2498 @@
+COMPETIA AI
+
+COMPLETE RESPONSIVE, HIGH-FIDELITY, CLICKABLE UI/UX PROTOTYPE
+
+AI-Powered Competency Intelligence, Real-World Assessment and Candidate Confidence Scoring
+
+⸻
+
+1. PROJECT OBJECTIVE
+
+Create a complete, professional, production-quality, high-fidelity, fully responsive, clickable UI/UX prototype for my Final Year Project:
+
+COMPETIA AI
+
+Tagline: From Claimed Skills to Verified Evidence
+
+Description: AI-Powered Competency Intelligence, Real-World Assessment and Candidate Confidence Scoring.
+
+IMPORTANT:
+
+Use the attached one-page Competia AI blueprint as the primary visual and functional reference.
+
+This prototype will be presented to:
+
+* University Dean
+* FYP Supervisor
+* External Examiner
+* Software Engineering Faculty
+* HR Managers
+* Recruitment Agencies
+* Software Companies
+* Potential Investors
+
+The final product must resemble a commercially developed HR-tech SaaS application rather than a basic university assignment.
+
+CRITICAL NEW REQUIREMENT:
+
+The entire application MUST be fully responsive across mobile phones, tablets, laptops, and desktop computers.
+
+My supervisor specifically identified responsiveness as a weakness in the previous prototype.
+
+Therefore, responsiveness is now a mandatory acceptance criterion, not an optional improvement.
+
+Do not simply shrink desktop screens to fit mobile devices.
+
+Create intelligent, adaptive layouts for every screen and every major UI component.
+
+⸻
+
+2. CORE PRODUCT CONCEPT
+
+Competia AI solves a major recruitment problem:
+
+Traditional recruitment relies heavily on self-reported CV skills.
+
+Candidates can claim expertise in technologies without demonstrating practical ability.
+
+HR departments spend significant time screening CVs without reliable competency evidence.
+
+Generic recruitment assessments often fail to match actual job requirements.
+
+COMPETIA AI SOLUTION
+
+Competia AI converts claimed skills into practical, job-relevant competency evidence.
+
+Core Workflow
+
+1. Candidate creates an account.
+2. Candidate completes a professional profile.
+3. Candidate uploads a CV.
+4. AI extracts skills, experience, education, and projects.
+5. Candidate reviews and confirms extracted information.
+6. Candidate browses relevant jobs.
+7. Candidate applies for a position.
+8. AI analyzes the job requirements.
+9. System identifies relevant competencies.
+10. AI generates a targeted practical assessment.
+11. Candidate completes realistic job-related tasks.
+12. AI evaluates submitted work using defined rubrics.
+13. System analyzes supporting competency evidence.
+14. Skills progress from Claimed to Tested to Verified.
+15. System calculates an explainable Candidate Confidence Score.
+16. Employer reviews candidate evidence.
+17. HR compares candidates using competency evidence.
+18. HR makes the final hiring decision.
+
+Core Product Philosophy
+
+CLAIMED SKILLS
+↓
+TARGETED PRACTICAL ASSESSMENT
+↓
+TESTED COMPETENCIES
+↓
+VERIFIED EVIDENCE
+↓
+EXPLAINABLE CONFIDENCE SCORE
+↓
+HUMAN HR DECISION
+
+AI must never automatically hire or reject candidates.
+
+Human decision-making remains central to recruitment.
+
+⸻
+
+3. USER ROLES
+
+Create three fully functional prototype experiences.
+
+A. Candidate Portal
+
+A mobile-first experience for job seekers.
+
+Primary capabilities:
+
+* Profile management
+* CV upload
+* AI skill extraction
+* Job discovery
+* Applications
+* Practical assessments
+* Assessment results
+* Skill verification
+* Confidence Score
+* Competia Passport
+* Skill history
+
+B. Employer / HR Portal
+
+A responsive professional recruitment dashboard.
+
+Primary capabilities:
+
+* Company management
+* Job creation
+* AI job requirement analysis
+* Practical assessment generation
+* Applicant management
+* Candidate comparison
+* Evidence inspection
+* Competency verification
+* Subscription management
+
+C. Admin Portal
+
+A professional responsive administration dashboard.
+
+Primary capabilities:
+
+* Platform monitoring
+* User management
+* Assessment governance
+* AI monitoring
+* Human review queues
+* Trust and verification controls
+
+Future institutional users include universities, BPOs, training agencies, and recruitment agencies.
+
+⸻
+
+4. PREMIUM VISUAL DESIGN SYSTEM
+
+Create a premium modern SaaS design language.
+
+Brand Identity
+
+Product: Competia AI
+
+Logo: Circular verification/checkmark icon with a modern technology-inspired appearance.
+
+Color Palette
+
+Primary Navy: #142D4E
+
+Secondary Navy: #203B60
+
+Professional Green: #16A36A
+
+Accent Blue: #3578E5
+
+Background: #F5F8FC
+
+White Cards: #FFFFFF
+
+Primary Text: #172B4D
+
+Secondary Text: #64748B
+
+Warning Orange: #F59E0B
+
+Error Red: #DC3545
+
+Borders: #E2E8F0
+
+Typography
+
+Use Inter, Manrope, or another premium SaaS-style font.
+
+Maintain consistent typography across all screens.
+
+Use:
+
+* Clear headings
+* Strong information hierarchy
+* Readable body text
+* Consistent labels
+* Professional numerical displays
+* Accessible contrast
+
+Components
+
+Create reusable:
+
+* Buttons
+* Inputs
+* Dropdowns
+* Search fields
+* Cards
+* Tables
+* Tabs
+* Navigation menus
+* Sidebars
+* Skill chips
+* Status badges
+* Progress indicators
+* Charts
+* Score rings
+* Timelines
+* File upload zones
+* Modal dialogs
+* Toast notifications
+* Loading indicators
+* Success states
+* Error states
+* Empty states
+* Human review states
+
+Avoid excessive gradients, unnecessary animations, oversized illustrations, and generic dashboard templates.
+
+⸻
+
+5. MANDATORY RESPONSIVE DESIGN SYSTEM
+
+EXTREMELY IMPORTANT
+
+EVERY ONE OF THE 32 SCREENS MUST BE FULLY RESPONSIVE.
+
+Design the application using a mobile-first, adaptive layout strategy.
+
+The same prototype must work properly on:
+
+* Small Android phones
+* iPhones
+* Large smartphones
+* Tablets
+* iPads
+* Small laptops
+* Standard laptops
+* Large desktop monitors
+
+Required Responsive Breakpoints
+
+Device	Screen Width	Expected Layout
+Small Mobile	320–374px	Compact single-column
+Standard Mobile	375–424px	Mobile-first layout
+Large Mobile	425–767px	Expanded mobile layout
+Tablet	768–1023px	Adaptive tablet layout
+Small Laptop	1024–1279px	Compact desktop dashboard
+Desktop	1280–1439px	Full dashboard
+Large Desktop	1440px and above	Spacious professional dashboard
+
+Test at representative viewport widths:
+
+320px, 375px, 390px, 430px, 768px, 1024px, 1280px, 1440px, and 1920px.
+
+5.1 Mobile Responsiveness
+
+For mobile screens:
+
+* Use single-column layouts where appropriate.
+* Stack dashboard cards vertically.
+* Convert large tables into responsive cards or controlled horizontal-scroll tables.
+* Replace desktop sidebar navigation with a mobile navigation drawer.
+* Use bottom navigation for important candidate screens.
+* Ensure forms fit narrow screens.
+* Make buttons easy to tap.
+* Prevent text overflow.
+* Prevent content clipping.
+* Resize charts intelligently.
+* Maintain readable font sizes.
+* Use responsive modal dialogs.
+* Make file upload functional on mobile.
+* Use mobile-friendly dropdowns.
+* Avoid unnecessary horizontal scrolling.
+* Keep critical actions accessible.
+
+Minimum recommended touch target:
+
+44 × 44 pixels.
+
+Mobile buttons should be sufficiently large and spaced for comfortable interaction.
+
+5.2 Tablet Responsiveness
+
+For tablet screens:
+
+* Use two-column layouts when appropriate.
+* Convert full sidebars into compact or collapsible navigation.
+* Display charts in responsive grids.
+* Optimize assessment interfaces for tablet orientation.
+* Support portrait and landscape modes.
+* Resize tables and forms appropriately.
+* Maintain sufficient spacing.
+
+5.3 Laptop and Desktop Responsiveness
+
+For desktop:
+
+* Use professional sidebar navigation.
+* Use multi-column dashboard grids.
+* Display full data tables where space permits.
+* Provide detailed charts.
+* Support advanced filters.
+* Use larger assessment workspaces.
+* Maintain readable maximum content widths.
+* Avoid excessively stretched forms or cards on wide monitors.
+
+5.4 Navigation Responsiveness
+
+Candidate Desktop
+
+Use a clean sidebar or top navigation.
+
+Candidate Mobile
+
+Use a mobile-first interface with:
+
+* Bottom navigation
+* Collapsible menus
+* Compact header
+* Notifications
+* Profile access
+
+Suggested bottom navigation:
+
+Dashboard | Jobs | Assessments | Applications | Profile
+
+Employer Desktop
+
+Use a professional left sidebar:
+
+Dashboard
+Jobs
+Applicants
+Compare Candidates
+Verification
+Billing
+Settings
+
+Employer Mobile
+
+Replace the sidebar with a hamburger menu or navigation drawer.
+
+All HR functions must remain accessible.
+
+Admin Desktop
+
+Use a structured administration sidebar.
+
+Admin Mobile
+
+Use collapsible navigation with responsive management cards.
+
+5.5 Responsive Dashboard Cards
+
+Desktop:
+
+Four or five KPI cards may appear in one row.
+
+Tablet:
+
+Two cards per row.
+
+Mobile:
+
+One or two cards per row depending on available space and content length.
+
+Cards must not overlap or become unreadable.
+
+5.6 Responsive Tables
+
+Large HR tables are especially important.
+
+Desktop:
+
+Display complete professional tables.
+
+Tablet:
+
+Display prioritized columns with optional horizontal scrolling.
+
+Mobile:
+
+Transform table rows into candidate cards.
+
+Example mobile applicant card:
+
+Ali Khan
+Python Developer
+Experience: 2 years
+Assessment: 82%
+Verified Skills: 3
+Confidence: 82/100
+
+Buttons:
+
+View Evidence | Compare | Shortlist
+
+Do not hide essential functionality.
+
+5.7 Responsive Charts
+
+All charts must adapt to screen width.
+
+For mobile:
+
+* Resize donut charts.
+* Reposition legends.
+* Stack score breakdowns.
+* Prevent axis-label overlap.
+* Simplify chart labels when necessary.
+* Preserve complete information through tooltips or expandable details.
+
+5.8 Responsive Forms
+
+Desktop:
+
+Use two-column forms where suitable.
+
+Mobile:
+
+Use single-column forms.
+
+All input fields should occupy appropriate available width.
+
+Use suitable mobile keyboard types for:
+
+* Email
+* Phone
+* Password
+* Numbers
+* URLs
+
+Validation messages must remain visible and readable.
+
+5.9 Responsive Assessment Interface
+
+This is one of the most important responsive requirements.
+
+Desktop Assessment
+
+Use three main areas:
+
+Left: Task Navigation
+
+Center: Practical Question and Code Editor
+
+Right: Timer and Progress
+
+Tablet Assessment
+
+Use two columns.
+
+Task navigation can collapse into a dropdown.
+
+Timer remains visible.
+
+Mobile Assessment
+
+Use a dedicated mobile assessment experience.
+
+Top:
+
+Assessment title, progress, and timer.
+
+Below:
+
+Task selector.
+
+Main content:
+
+Problem statement.
+
+Next:
+
+Input/output examples.
+
+Next:
+
+Responsive code editor or answer field.
+
+Bottom:
+
+Previous | Save | Next | Submit
+
+The code editor must remain usable on mobile.
+
+Do not allow horizontal page overflow.
+
+Allow controlled horizontal scrolling inside code blocks where necessary.
+
+Provide an expanded editor mode if needed.
+
+Do not simply compress the desktop three-column layout into a narrow mobile screen.
+
+5.10 Responsive Quality Requirements
+
+The prototype must pass these checks:
+
+1. No unintended horizontal page scrolling.
+2. No overlapping elements.
+3. No clipped headings.
+4. No hidden primary buttons.
+5. No unreadable tables.
+6. No broken navigation.
+7. No overflowing charts.
+8. No tiny mobile text.
+9. No inaccessible forms.
+10. No distorted cards.
+11. No broken assessment editor.
+12. No cut-off modals.
+13. No fixed-width layouts that exceed the viewport.
+14. No content disappearing when the screen is resized.
+15. No desktop-only interactions required for essential tasks.
+
+All 32 screens must meet these requirements.
+
+⸻
+
+6. COMPLETE SCREEN REQUIREMENTS
+
+Create EXACTLY 32 major screens.
+
+Keep the following numbering and titles unchanged.
+
+Do not remove, merge, or rename any screen.
+
+Additional modal states and responsive variants may be created, but they must not replace the required screens.
+
+⸻
+
+GROUP A: SHARED + CANDIDATE START
+
+SCREENS 01–10
+
+01. SPLASH SCREEN
+
+Include:
+
+* Competia AI logo
+* Product name
+* Tagline: From Claimed Skills to Verified Evidence
+* Supporting description
+* Premium competency verification illustration
+* Loading animation
+* Automatic transition to Login
+
+Responsive behavior:
+
+Mobile: Centered vertical composition.
+
+Desktop: Professional centered or split-screen presentation.
+
+⸻
+
+02. LOGIN
+
+Include:
+
+* Welcome back
+* Email/phone input
+* Password
+* Show/hide password
+* Remember me
+* Forgot password
+* Login
+* Create account
+* Continue with Google
+* Optional phone OTP
+* Secure authentication indicator
+
+Demo functionality:
+
+Allow switching between Candidate, Employer, and Admin demo experiences.
+
+Login must route to the correct dashboard.
+
+Responsive behavior:
+
+Desktop: Split-screen authentication.
+
+Mobile: Single-column login form.
+
+⸻
+
+03. REGISTER
+
+Fields:
+
+Full Name
+Email
+Phone Number
+Password
+Confirm Password
+Role Selection
+Terms and Privacy Agreement
+
+Roles:
+
+Candidate
+Employer / HR
+
+Include password strength indicator.
+
+Candidate registration → Profile Setup.
+
+Employer registration → Company Profile Setup.
+
+Responsive behavior:
+
+Desktop: Professional two-column layout.
+
+Mobile: Single-column registration form.
+
+⸻
+
+04. FORGOT / RESET PASSWORD
+
+Complete clickable flow:
+
+Enter email/phone
+→ Send OTP
+→ Verify OTP
+→ New Password
+→ Confirm Password
+→ Success
+
+Include loading, validation, and success states.
+
+Responsive on every device.
+
+⸻
+
+05. CANDIDATE PROFILE SETUP
+
+Fields:
+
+Full Name
+Profile Photo
+Phone
+Email
+City
+Education
+University
+Degree
+Graduation Year
+Experience
+Preferred Job Role
+Technical Skills
+Soft Skills
+Languages
+
+Progress:
+
+Step 1 of 3
+
+CTA:
+
+Continue to CV Upload
+
+Mobile:
+
+Single-column onboarding.
+
+Desktop:
+
+Two-column profile form.
+
+⸻
+
+06. CV UPLOAD
+
+Include:
+
+Drag-and-drop upload area.
+
+Supported:
+
+PDF, DOC, DOCX
+
+Buttons:
+
+Upload CV
+Browse Files
+
+Show:
+
+File preview
+File name
+File size
+Upload progress
+Upload success
+
+AI processing state:
+
+“AI is extracting your professional skills…”
+
+Add realistic loading animation.
+
+Mobile:
+
+Support native file selection.
+
+Desktop:
+
+Support drag-and-drop interaction.
+
+Next:
+
+Extracted Info Review.
+
+⸻
+
+07. EXTRACTED INFO REVIEW
+
+Sections:
+
+Personal Information
+Education
+Experience
+Skills
+Projects
+Certifications
+
+Sample extracted skills:
+
+Python — 94% extraction confidence
+React — 91% extraction confidence
+SQL — 87% extraction confidence
+
+Show CV source references.
+
+Allow:
+
+Edit
+Remove
+Add Skill
+Confirm
+
+Important:
+
+“AI suggestions are reviewed and confirmed by you.”
+
+CTA:
+
+Confirm Profile
+
+Mobile:
+
+Stack editable sections vertically.
+
+Desktop:
+
+Use a professional structured review layout.
+
+⸻
+
+08. CANDIDATE PROFILE / SKILL DASHBOARD
+
+Show:
+
+Profile Completion
+Total Skills
+Verified Skills
+Assessments Completed
+Applications
+Candidate Confidence Score
+
+Example:
+
+Candidate Confidence Score: 78/100
+
+Skill cards:
+
+Python — Verified
+React — Tested
+SQL — Claimed
+
+Include confidence breakdown and verification progress.
+
+CTA:
+
+View Skill Verification
+
+Responsive behavior:
+
+Desktop: Multi-column dashboard.
+
+Tablet: Two-column cards.
+
+Mobile: Compact single-column dashboard with bottom navigation.
+
+⸻
+
+09. JOB LISTINGS
+
+Include:
+
+Search Jobs
+
+Filters:
+
+Location
+Remote / On-site
+Experience
+Skills
+Salary
+Job Type
+
+Example companies:
+
+TechNova Solutions
+PakSoft Technologies
+CodeSphere Labs
+DigitalEdge Pakistan
+
+Example positions:
+
+Junior Software Engineer
+Python Developer
+Frontend Developer
+BPO Customer Support Specialist
+Data Analyst
+
+Job cards must include:
+
+Company
+Job Title
+Location
+Salary in PKR
+Required Skills
+Experience
+Employment Type
+
+CTA:
+
+View Details
+
+Responsive behavior:
+
+Desktop: Filter sidebar + job grid.
+
+Mobile: Search bar + filter drawer + stacked job cards.
+
+⸻
+
+10. JOB DETAILS
+
+Show:
+
+Job Title
+Company
+Location
+Employment Type
+Salary Range
+Description
+
+Sections:
+
+Job Overview
+Required Skills
+Responsibilities
+Qualifications
+Assessment Information
+
+Example:
+
+Python Developer
+
+Skills:
+
+Python
+REST APIs
+SQL
+Problem Solving
+
+Assessment Duration:
+
+35 minutes
+
+CTA:
+
+Apply & Take Assessment
+
+Mobile:
+
+Use a sticky bottom application button.
+
+⸻
+
+GROUP B: CANDIDATE COMPLETION
+
+SCREENS 11–19
+
+11. APPLICATION SUBMITTED
+
+Success message:
+
+Application Submitted
+
+Display:
+
+Job
+Company
+Application ID
+Submission Date
+Status
+
+Timeline:
+
+Application Submitted ✓
+Assessment Pending
+Assessment Completed
+Under HR Review
+
+CTA:
+
+Continue to Assessment Instructions
+
+Responsive success card.
+
+⸻
+
+12. ASSESSMENT INSTRUCTIONS
+
+Show:
+
+Assessment Title
+Duration
+Number of Tasks
+Skills Being Assessed
+
+Example:
+
+Python Developer Assessment
+
+Skills:
+
+Python
+Problem Solving
+REST API
+SQL
+
+Duration:
+
+35 minutes
+
+Rules:
+
+Complete independently.
+
+Follow assessment instructions.
+
+Session integrity monitoring requires consent.
+
+Camera and microphone signals are only used if explicitly enabled and consented to.
+
+Normal typing, blinking, movement, and brief interruptions are permitted.
+
+Sustained unusual signals may trigger human review.
+
+No automatic rejection.
+
+Include consent checkbox.
+
+CTA:
+
+I Understand & Start Assessment
+
+⸻
+
+13. ASSESSMENT SCREEN
+
+Create a realistic practical assessment workspace.
+
+Example task:
+
+“Build a Python function that identifies duplicate customer records from a list.”
+
+Include:
+
+Problem Statement
+Input
+Expected Output
+Examples
+Code Editor
+Task Navigation
+Timer
+Progress
+Save
+Previous
+Next
+Submit
+
+Add:
+
+Syntax-highlighted code editor appearance.
+
+Realistic coding task content.
+
+Assessment submission confirmation modal.
+
+Autosave indicator.
+
+Responsive behavior:
+
+Desktop: Three-column workspace.
+
+Tablet: Two-column workspace.
+
+Mobile: Fully reorganized single-column assessment experience.
+
+The code editor must remain usable.
+
+⸻
+
+14. ASSESSMENT RESULT
+
+Show:
+
+Assessment Completed ✓
+
+Overall Score:
+
+82%
+
+Breakdown:
+
+Problem Solving: 86%
+Technical Skill: 80%
+Practical Application: 84%
+Consistency: 78%
+
+Include:
+
+Strong Areas
+Areas for Improvement
+Evaluation Explanation
+
+Message:
+
+“Your assessment evidence has been submitted for verification.”
+
+CTA:
+
+View Skill Verification
+
+⸻
+
+15. SKILL VERIFICATION SUMMARY
+
+Display:
+
+Python — VERIFIED
+React — TESTED
+SQL — VERIFIED
+Java — CLAIMED
+
+Show:
+
+Skill
+Status
+Evidence
+Confidence
+Assessment Source
+
+Badge colors:
+
+Verified: Green
+Tested: Blue
+Claimed: Gray
+Review Required: Orange
+
+Explanation:
+
+“Verified means the skill has supporting assessment evidence.”
+
+Responsive:
+
+Desktop table.
+
+Mobile verification cards.
+
+⸻
+
+16. CANDIDATE CONFIDENCE SCORE
+
+Create a premium, visually impressive score dashboard.
+
+Large circular indicator:
+
+82/100
+
+Title:
+
+Candidate Confidence Score
+
+Use EXACT weighting:
+
+Skill Assessment — 30%
+Problem Solving — 25%
+Practical Application — 20%
+CV Evidence — 15%
+Skill Consistency — 10%
+
+Example weighted contributions:
+
+Skill Assessment: 27/30
+Problem Solving: 21/25
+Practical Application: 17/20
+CV Evidence: 12/15
+Skill Consistency: 5/10
+
+Total: 82/100
+
+Include:
+
+Segmented chart
+Score explanation
+Evidence cards
+Confidence interpretation
+
+Evidence:
+
+Python Practical Assessment
+CV Project Evidence
+Problem Solving Task
+Skill Consistency
+
+Important disclaimer:
+
+“This is an explainable evidence score, not an automatic hiring decision.”
+
+Mobile:
+
+Score ring above stacked breakdown cards.
+
+Desktop:
+
+Score ring alongside professional analytics panels.
+
+⸻
+
+17. COMPETIA PASSPORT
+
+Create a premium digital competency passport.
+
+Candidate:
+
+Muhammad Ahmed
+
+Role:
+
+Software Developer
+
+Show:
+
+Profile Photo
+Verified Skills
+Confidence Score
+Assessment History
+Certificates
+Projects
+Verification Status
+
+Verified Skills:
+
+Python ✓
+React ✓
+SQL ✓
+
+Include:
+
+QR Code
+Passport ID
+Shareable Verification Link
+Share Passport Button
+
+Provide a clickable share modal.
+
+Responsive:
+
+Mobile digital identity card.
+
+Desktop professional competency passport.
+
+⸻
+
+18. SKILL HISTORY
+
+Show competency development timelines.
+
+Python:
+
+Claimed → Tested → Verified
+
+React:
+
+Claimed → Tested
+
+SQL:
+
+Claimed → Verified
+
+Each timeline event includes:
+
+Date
+Assessment
+Score
+Evidence
+Verification Status
+
+CTA:
+
+View Evidence
+
+Mobile:
+
+Vertical timeline.
+
+Desktop:
+
+Expanded timeline visualization.
+
+⸻
+
+19. MY APPLICATIONS
+
+Display candidate applications.
+
+Columns:
+
+Company
+Position
+Applied Date
+Assessment
+Status
+
+Statuses:
+
+Applied
+Assessment Pending
+Assessment Completed
+Under HR Review
+Shortlisted
+Closed
+
+Clicking an application opens its details.
+
+Responsive:
+
+Desktop table.
+
+Mobile application cards.
+
+⸻
+
+GROUP C: EMPLOYER / HR PORTAL
+
+SCREENS 20–28
+
+20. COMPANY PROFILE SETUP
+
+Fields:
+
+Company Name
+Logo
+Industry
+Company Size
+Location
+Website
+Description
+HR Contact
+Email
+Phone
+
+Example:
+
+TechNova Solutions
+
+Industry:
+
+Software Development
+
+Location:
+
+Islamabad, Pakistan
+
+CTA:
+
+Create Company Profile
+
+Responsive professional onboarding.
+
+⸻
+
+21. EMPLOYER DASHBOARD
+
+Create a premium HR analytics dashboard.
+
+KPI Cards:
+
+Active Jobs
+Applications
+Assessments
+Verified Candidates
+Shortlisted Candidates
+
+Charts:
+
+Applications Over Time
+Skill Distribution
+Assessment Performance
+
+Include:
+
+Recent Applications
+Active Vacancies
+Verification Activity
+
+Main CTA:
+
+Create Job Vacancy
+
+Responsive:
+
+Desktop: Professional multi-column analytics dashboard.
+
+Tablet: Two-column dashboard.
+
+Mobile: Stacked KPI cards and responsive charts.
+
+⸻
+
+22. CREATE JOB VACANCY
+
+Job creation wizard.
+
+Fields:
+
+Job Title
+Department
+Location
+Employment Type
+Salary Range
+Description
+Responsibilities
+Required Education
+Experience
+
+Skills:
+
+Python
+React
+SQL
+Problem Solving
+
+AI feature:
+
+Analyze Job Requirements
+
+CTA:
+
+Generate Assessment
+
+Show realistic form validation.
+
+Responsive wizard.
+
+⸻
+
+23. JOB REQUIREMENTS REVIEW
+
+AI-analyzed requirements.
+
+Job:
+
+Python Developer
+
+Skills:
+
+Python — Critical
+SQL — High
+REST API — High
+Problem Solving — Critical
+Git — Medium
+
+AI explanation:
+
+“These skills were identified from the job description.”
+
+HR actions:
+
+Add Skill
+Remove Skill
+Change Importance
+Approve Requirements
+
+CTA:
+
+Generate Practical Assessment
+
+Include an assessment generation preview.
+
+AI-generated assessment tasks require review before activation.
+
+⸻
+
+24. APPLICANTS LIST
+
+Professional recruitment management interface.
+
+Columns:
+
+Candidate
+Experience
+Key Skills
+Assessment
+Confidence
+Verification
+Status
+
+Sample:
+
+Ali Khan
+
+Python • SQL • React
+
+Assessment: 82%
+
+Verified Skills: 3
+
+Status: Shortlisted
+
+Actions:
+
+View Evidence
+Compare
+Shortlist
+
+Filters:
+
+Skill
+Score
+Verified Skills
+Experience
+Location
+Status
+
+Responsive:
+
+Desktop: Full candidate table.
+
+Mobile: Individual applicant cards.
+
+⸻
+
+25. CANDIDATE COMPARISON TABLE
+
+Create an advanced evidence-based comparison interface.
+
+Compare:
+
+Ali Khan
+Hassan Shah
+Ayesha Malik
+
+Columns:
+
+Candidate
+Python
+SQL
+Problem Solving
+Practical Application
+CV Evidence
+Skill Consistency
+Confidence Score
+Verified Skills
+
+Example scores:
+
+Ali Khan: 82
+Hassan Shah: 76
+Ayesha Malik: 88
+
+Include:
+
+Evidence Indicators
+Skill Verification Badges
+Comparison Charts
+View Evidence Buttons
+
+Important:
+
+Do not automatically declare a hiring winner.
+
+Message:
+
+“Competia AI provides evidence and comparison context. Final hiring decisions remain with HR.”
+
+Responsive behavior:
+
+Desktop: Side-by-side comparison table.
+
+Tablet: Horizontally scrollable comparison.
+
+Mobile: Candidate selector with stacked comparison cards and an optional two-candidate comparison view.
+
+⸻
+
+26. CANDIDATE EVIDENCE DETAIL
+
+Candidate:
+
+Ali Khan
+
+Show:
+
+Experience
+Education
+Skills
+Assessments
+CV Evidence
+Projects
+Verification History
+
+Example:
+
+Python — VERIFIED
+
+Practical Assessment Score: 86%
+
+CV Project:
+
+Inventory Management System
+
+Assessment Evidence:
+
+Python Data Processing Task
+
+Include:
+
+Evidence Source
+Assessment Score
+Confidence
+Verification Status
+AI Explanation
+
+CTA:
+
+View Assessment
+
+Allow HR to inspect practical evidence.
+
+⸻
+
+27. VERIFY VIA LINK / QR
+
+Title:
+
+Verify Candidate Competency
+
+Options:
+
+Scan QR Code
+Enter Verification Link
+Enter Passport ID
+
+After verification:
+
+Candidate:
+
+Muhammad Ahmed
+
+Passport Status:
+
+VALID ✓
+
+Verified Skills:
+
+Python
+SQL
+React
+
+Assessment:
+
+Completed
+
+Confidence:
+
+82/100
+
+Include:
+
+Verification Timestamp
+Passport ID
+Evidence Summary
+
+Privacy:
+
+Only show information authorized for sharing.
+
+Responsive QR scanning interface.
+
+⸻
+
+28. SUBSCRIPTION / BILLING
+
+Professional SaaS billing dashboard.
+
+Plans:
+
+Candidate — Free
+
+Employer Basic — Starting from PKR 7,500/month
+
+Professional — Higher assessment capacity
+
+Enterprise — Custom Pricing
+
+Show:
+
+Active Vacancies
+Assessment Credits
+Evidence Access
+Candidate Comparison
+Verification Tools
+Usage
+Billing History
+Current Plan
+
+Payment Methods:
+
+JazzCash
+Easypaisa
+Debit/Credit Card
+
+Buttons:
+
+Upgrade Plan
+Manage Subscription
+Purchase Credits
+
+All payment interactions are prototype simulations.
+
+Responsive:
+
+Desktop: Side-by-side pricing cards.
+
+Mobile: Stacked pricing cards.
+
+⸻
+
+GROUP D: ADMIN PORTAL
+
+SCREENS 29–32
+
+29. ADMIN DASHBOARD
+
+Create a professional platform-wide analytics dashboard.
+
+Show:
+
+Total Users
+Candidates
+Employers
+Assessments
+Verified Skills
+Active Jobs
+
+Charts:
+
+User Growth
+Assessment Activity
+Verification Rate
+Platform Activity
+
+Include:
+
+Recent System Activity
+Human Review Alerts
+Platform Health
+
+Responsive admin dashboard.
+
+⸻
+
+30. USER MANAGEMENT
+
+Tabs:
+
+Candidates
+Employers
+Admins
+
+Table:
+
+Name
+Email
+Role
+Status
+Joined
+Verification
+Actions
+
+Actions:
+
+View
+Suspend
+Activate
+Verify
+
+Include:
+
+Search
+Filters
+Pagination
+Confirmation Modals
+
+Responsive:
+
+Desktop management table.
+
+Mobile user management cards.
+
+⸻
+
+31. ASSESSMENT RULES / CATEGORIES
+
+Assessment categories:
+
+Software Development
+Data Science
+UI/UX
+BPO / Customer Service
+Digital Marketing
+Cybersecurity
+
+Admin manages:
+
+Skills
+Assessment Questions
+Rubrics
+Difficulty
+Scoring Weights
+Evidence Requirements
+
+Show:
+
+Question Bank
+Skill Categories
+Assessment Templates
+Review Status
+
+Important:
+
+“AI-generated questions require admin review before becoming active.”
+
+Responsive assessment governance interface.
+
+⸻
+
+32. AI PERFORMANCE MONITORING
+
+Create an advanced AI governance dashboard.
+
+Metrics:
+
+AI Evaluation Accuracy
+Assessment Completion
+Skill Verification Rate
+Flagged Assessments
+Human Review Required
+
+Example cards:
+
+AI Match Quality: 92%
+
+Evidence Verification: 89%
+
+Human Review Queue: 14
+
+Show flagged cases:
+
+Unusual Response Pattern
+Insufficient Evidence
+Conflicting Skill Evidence
+
+Status:
+
+Review Required
+
+Include:
+
+Flagged Case List
+Human Review Queue
+Review Details
+Resolve Case
+Request More Evidence
+
+Important:
+
+AI does not automatically reject candidates.
+
+Show:
+
+“Human review stays in control.”
+
+Responsive:
+
+Desktop: Full analytics dashboard.
+
+Mobile: Stacked monitoring cards and review cases.
+
+⸻
+
+7. COMPLETE CLICKABLE NAVIGATION
+
+This must be an interactive prototype, not a collection of disconnected screenshots.
+
+Every major CTA must work.
+
+Candidate Journey
+
+Splash
+→ Login
+→ Register
+→ Candidate Profile Setup
+→ CV Upload
+→ Extracted Info Review
+→ Candidate Dashboard
+→ Job Listings
+→ Job Details
+→ Application Submitted
+→ Assessment Instructions
+→ Assessment Screen
+→ Assessment Result
+→ Skill Verification Summary
+→ Candidate Confidence Score
+→ Competia Passport
+→ Skill History
+→ My Applications
+
+Employer Journey
+
+Login
+→ Company Profile Setup
+→ Employer Dashboard
+→ Create Job Vacancy
+→ Job Requirements Review
+→ Applicants List
+→ Candidate Comparison Table
+→ Candidate Evidence Detail
+→ Verify Via Link / QR
+→ Subscription / Billing
+
+Admin Journey
+
+Login
+→ Admin Dashboard
+→ User Management
+→ Assessment Rules / Categories
+→ AI Performance Monitoring
+
+Add:
+
+Back Buttons
+Breadcrumbs
+Sidebar Navigation
+Mobile Navigation
+Working Tabs
+Modal Dialogs
+Toast Notifications
+Loading States
+Success States
+Error States
+Empty States
+
+All interactions must remain usable on mobile and desktop.
+
+⸻
+
+8. REALISTIC DEMO INTERACTIONS
+
+Simulate realistic workflows without requiring a production backend.
+
+Examples:
+
+Click Upload CV:
+
+Show selected file and upload progress.
+
+Click Extract Skills:
+
+Display processing state and extracted skills.
+
+Click Confirm Profile:
+
+Update profile completion.
+
+Click Apply:
+
+Create a sample application.
+
+Click Start Assessment:
+
+Open the practical assessment workspace.
+
+Click Submit:
+
+Show confirmation and assessment results.
+
+Click View Verification:
+
+Display skill verification evidence.
+
+Click View Confidence Score:
+
+Display the explainable scoring dashboard.
+
+Click Share Passport:
+
+Open QR/link sharing modal.
+
+Click Generate Assessment:
+
+Show AI-generated assessment preview.
+
+Click Compare:
+
+Open candidate comparison.
+
+Click View Evidence:
+
+Open candidate evidence details.
+
+Click Shortlist:
+
+Update candidate status after explicit HR confirmation.
+
+Click Verify Passport:
+
+Display valid sample verification details.
+
+Click Upgrade Plan:
+
+Open a simulated billing interaction.
+
+Click Review Flagged Case:
+
+Open the human review details.
+
+Avoid buttons that appear clickable but do nothing.
+
+Use realistic local mock data and simulated state changes.
+
+Persist demo progress during the session where practical.
+
+⸻
+
+9. AI FEATURES
+
+Show AI naturally throughout the application.
+
+Required AI capabilities:
+
+1. CV Skill Extraction
+2. Skill Normalization
+3. Job Requirement Analysis
+4. Skill-to-Job Matching
+5. Practical Assessment Generation
+6. AI-Assisted Evaluation
+7. Evidence Verification
+8. Candidate Confidence Scoring
+9. Skill Consistency Analysis
+10. Suspicious Assessment Flagging
+11. HR Evidence Explanation
+
+AI outputs must be understandable.
+
+Example:
+
+Question:
+
+“Why was Python marked as verified?”
+
+Explanation:
+
+“The candidate completed a practical Python assessment with an 86% score and provided supporting project evidence.”
+
+Distinguish between:
+
+AI-generated suggestions
+Candidate-confirmed information
+Assessment results
+Verified evidence
+Human decisions
+
+⸻
+
+10. TRUST AND VERIFICATION SYSTEM
+
+Represent the five-layer trust concept:
+
+1. Secret Identifier Verification
+2. AI-Generated Ownership/Competency Questions
+3. Behavioral and Pattern Analysis
+4. Community or Platform Trust Score
+5. Admin Escalation
+
+Use privacy-conscious interface language.
+
+Session integrity monitoring must be consent-based.
+
+Normal user behavior must not trigger automatic rejection.
+
+Suspicious activity should produce:
+
+REVIEW REQUIRED
+
+Human reviewers should inspect the evidence.
+
+Include:
+
+Review Reason
+Evidence Available
+Reviewer Notes
+Resolution Status
+
+Do not design an aggressive surveillance experience.
+
+⸻
+
+11. CONFIDENCE SCORE FORMULA
+
+Use exactly these weights:
+
+Skill Assessment: 30%
+
+Problem Solving: 25%
+
+Practical Application: 20%
+
+CV Evidence: 15%
+
+Skill Consistency: 10%
+
+Example:
+
+27 + 21 + 17 + 12 + 5 = 82
+
+Final Score:
+
+82/100
+
+Display:
+
+Score Ring
+Weighted Breakdown
+Evidence Cards
+Score Explanation
+
+Do not imply the score guarantees job performance.
+
+The score is evidence-based decision support.
+
+⸻
+
+12. BUSINESS MODEL
+
+Use a realistic B2B SaaS model.
+
+Candidates:
+
+Free core profile and application functionality.
+
+Employers:
+
+Subscription starting at approximately PKR 7,500/month.
+
+Higher usage:
+
+Assessment Credits.
+
+Enterprise:
+
+Custom Pricing.
+
+Potential institutional customers:
+
+Universities
+BPO Companies
+Training Agencies
+Recruitment Agencies
+
+Billing is simulated.
+
+⸻
+
+13. REALISTIC PAKISTANI SAMPLE DATA
+
+Companies:
+
+TechNova Solutions
+PakSoft Technologies
+CodeSphere Labs
+DigitalEdge Pakistan
+
+Candidates:
+
+Muhammad Ahmed
+Ali Khan
+Hassan Shah
+Ayesha Malik
+
+Jobs:
+
+Junior Software Engineer
+Python Developer
+Frontend Developer
+BPO Customer Support Specialist
+Data Analyst
+
+Locations:
+
+Islamabad
+Lahore
+Karachi
+Peshawar
+Rawalpindi
+
+Use:
+
+PKR salaries
+Pakistani phone formats
+Realistic universities
+Realistic experience levels
+Professional job descriptions
+
+No Lorem Ipsum.
+
+⸻
+
+14. TECHNICAL PROTOTYPE REQUIREMENTS
+
+The prototype should visually represent the following planned architecture.
+
+Frontend:
+
+Candidate: Flutter-inspired mobile-first UI
+
+Employer: Responsive React-style dashboard
+
+Admin: Responsive React-style dashboard
+
+Backend Concept:
+
+FastAPI REST APIs
+
+Authentication:
+
+JWT + Role-Based Access Control
+
+Database:
+
+PostgreSQL
+
+AI Services:
+
+CV Parser
+OCR
+NLP
+Skill Normalizer
+Job Analyzer
+Assessment Engine
+Evaluation Engine
+
+Storage:
+
+Secure CV and assessment evidence storage.
+
+A real backend is not required.
+
+However, the prototype should simulate realistic interactions.
+
+If code generation is supported, prefer:
+
+React
+TypeScript
+Tailwind CSS
+Reusable Components
+Responsive Grid/Flexbox
+React Router
+Lucide Icons
+Recharts
+Local Mock Data
+
+Use semantic HTML and accessible interactive controls.
+
+Avoid hardcoded fixed widths that break on mobile.
+
+Use responsive CSS rules and reusable layout components.
+
+⸻
+
+15. RESPONSIVE IMPLEMENTATION REQUIREMENTS
+
+If generating React/Tailwind code, follow these rules.
+
+Use:
+
+Mobile-first CSS.
+
+Responsive breakpoints.
+
+Flexible grid layouts.
+
+Responsive typography.
+
+Fluid containers.
+
+Relative widths.
+
+Maximum-width constraints.
+
+Flexible cards.
+
+Collapsible navigation.
+
+Accessible touch targets.
+
+Responsive charts.
+
+Responsive forms.
+
+Responsive tables.
+
+Responsive modals.
+
+Support viewport resizing without reloading.
+
+Use CSS Grid and Flexbox appropriately.
+
+Avoid fixed-position elements covering important content.
+
+Use suitable spacing for mobile safe areas.
+
+Ensure the mobile navigation does not cover page content.
+
+Keep assessment submission controls accessible.
+
+Support portrait and landscape orientation.
+
+Respect reduced-motion preferences.
+
+Maintain keyboard accessibility.
+
+⸻
+
+16. RESPONSIVE DESIGN VALIDATION
+
+Before completing the prototype, inspect every screen at:
+
+320px
+375px
+390px
+430px
+768px
+1024px
+1280px
+1440px
+1920px
+
+For each viewport, verify:
+
+* Navigation works.
+* Text is readable.
+* Buttons are accessible.
+* Cards fit.
+* Forms fit.
+* Charts fit.
+* Tables remain usable.
+* No unwanted horizontal overflow occurs.
+* Modals remain accessible.
+* The assessment editor works.
+* Important CTAs remain visible.
+* Content hierarchy remains professional.
+
+Check both portrait and landscape tablet layouts.
+
+Do not mark the prototype complete if any of the 32 screens fails responsive validation.
+
+⸻
+
+17. DEAN PRESENTATION REQUIREMENTS
+
+The interface must immediately communicate the business problem and solution.
+
+Problem
+
+CVs contain self-reported skills.
+
+Solution
+
+Competia AI creates targeted practical assessments.
+
+Evidence
+
+Candidates demonstrate real-world competencies.
+
+Verification
+
+The platform verifies supporting skill evidence.
+
+Confidence
+
+The system calculates an explainable Candidate Confidence Score.
+
+Human Decision
+
+HR reviews evidence and makes the final hiring decision.
+
+The Dean should understand:
+
+What problem does Competia AI solve?
+
+Who uses it?
+
+How does AI help?
+
+What makes it different?
+
+How are candidates assessed?
+
+How is evidence verified?
+
+How does HR compare candidates?
+
+How does the business generate revenue?
+
+Why is this more useful than a traditional job portal?
+
+Make the evidence pipeline prominent throughout the product.
+
+⸻
+
+18. COMPETITIVE DIFFERENTIATION
+
+Competia AI must NOT resemble an ordinary job portal.
+
+Its main differentiator is:
+
+JOB REQUIREMENTS
+↓
+TARGETED PRACTICAL ASSESSMENT
+↓
+VERIFIED SKILL EVIDENCE
+↓
+EXPLAINABLE CONFIDENCE SCORE
+↓
+HUMAN HR EVIDENCE REVIEW
+
+Emphasize:
+
+CLAIMED → TESTED → VERIFIED
+
+Show this concept throughout candidate, employer, and admin interfaces.
+
+⸻
+
+19. FINAL QUALITY STANDARDS
+
+The final prototype must demonstrate:
+
+Premium SaaS design quality.
+
+Exactly 32 required major screens.
+
+Consistent visual identity.
+
+Fully responsive layouts.
+
+Working navigation.
+
+Realistic sample data.
+
+Functional demo interactions.
+
+Professional charts.
+
+Readable tables.
+
+Modern typography.
+
+Responsive assessment workspace.
+
+Accessible controls.
+
+Explainable AI outputs.
+
+Evidence-based recruitment.
+
+Human decision-making.
+
+No unnecessary decoration.
+
+No generic student-project appearance.
+
+No disconnected screens.
+
+No nonfunctional primary buttons.
+
+No broken mobile layouts.
+
+⸻
+
+20. FINAL DELIVERABLE
+
+Generate the complete, high-fidelity, fully responsive, clickable Competia AI prototype.
+
+Organize the 32 screens into:
+
+01–10: SHARED + CANDIDATE START
+
+11–19: CANDIDATE COMPLETION
+
+20–28: EMPLOYER / HR PORTAL
+
+29–32: ADMIN PORTAL
+
+Each screen must have a clear purpose.
+
+Each screen must connect logically to the appropriate next screen.
+
+Every role must have a complete demonstration journey.
+
+Provide responsive versions for mobile, tablet, laptop, and desktop.
+
+Where supported, provide a runnable interactive prototype rather than static images.
+
+FINAL MANDATORY INSTRUCTIONS
+
+1. Do not remove or rename any of the 32 screens.
+
+2. Do not create only desktop designs.
+
+3. Do not create only mobile designs.
+
+4. Every screen must adapt automatically to different screen sizes.
+
+5. Every important button must have a working interaction.
+
+6. Every dashboard, table, chart, form, and assessment interface must be responsive.
+
+7. Maintain a consistent Competia AI design system.
+
+8. Preserve the complete candidate, employer, and admin workflows.
+
+9. Keep AI explainable and human hiring decisions under HR control.
+
+10. Make the prototype professional enough for a university Dean presentation and commercial SaaS demonstration.
+
+MOST IMPORTANT ACCEPTANCE TEST
+
+The supervisor must be able to open the same prototype on:
+
+An iPhone
+An Android Phone
+An iPad
+A Laptop
+A Desktop Computer
+
+And experience a professional, properly adapted, fully functional interface on every device.
+
+The final result must be a truly responsive, connected, interactive Competia AI product prototype — not 32 static screenshots and not a desktop website squeezed onto a phone.
+
+Build the complete experience.

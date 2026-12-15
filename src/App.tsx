@@ -1,0 +1,1866 @@
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
+import { Loader2, ShieldAlert, LogOut } from 'lucide-react';
+import { auth } from './firebase';
+import {
+  ScreenId,
+  CandidateProfile,
+  CompanyProfile,
+  SkillItem,
+  JobListing,
+  ApplicationRecord,
+  ApplicationStatus,
+  ApplicantCandidate,
+  ConfidenceBreakdown,
+  DraftJobVacancy,
+  AssessmentEvaluationResult,
+  AssessmentRuleRecord,
+  EscalatedCaseRecord,
+  NotificationItem,
+  BillingRecordItem,
+  PlatformUserRecord,
+} from './types';
+import { INITIAL_JOBS } from './data/mockData';
+import {
+  signInWithGoogleAccount,
+  signInWithEmailPasswordAccount,
+  registerWithEmailPasswordAccount,
+  signOutAccount,
+  resolveUserAccessFromFirestore,
+  subscribeUserAccountAccess,
+  markUserOtpVerifiedInFirestore,
+  saveCandidateWorkspaceToFirestore,
+  loadCandidateWorkspaceFromFirestore,
+  upsertPassportToFirestore,
+  saveCompanyProfileToFirestore,
+  loadCompanyProfileFromFirestore,
+  saveJobToFirestore,
+  saveApplicationToFirestore,
+  updateApplicationHiringDecisionToFirestore,
+  createNotificationToFirestore,
+  markNotificationReadToFirestore,
+  recordBillingTransactionToFirestore,
+  updateUserStatusByAdmin,
+  updateUserRoleAndStatusByAdmin,
+  provisionUserAccountByAdmin,
+  saveAssessmentRuleToFirestore,
+  saveEscalatedCaseResolutionToFirestore,
+  subscribeJobs,
+  subscribeAdminAllJobs,
+  subscribeAdminAllApplications,
+  subscribeUserApplications,
+  subscribeEmployerApplications,
+  subscribeNotifications,
+  subscribeAssessmentRules,
+  subscribeEscalatedCases,
+  subscribeAdminUsersDirectory,
+  subscribeBillingRecords,
+  subscribeAdminAllBillingRecords,
+  subscribeAdminAllCompanies,
+} from './services/competiaService';
+import { Header } from './components/common/Header';
+import { CandidateDesktopLayout } from './components/layouts/CandidateDesktopLayout';
+import { EmployerDesktopLayout } from './components/layouts/EmployerDesktopLayout';
+import { AdminDesktopLayout } from './components/layouts/AdminDesktopLayout';
+import { CandidateBottomNav } from './components/common/CandidateBottomNav';
+import { CompanyAccessGate } from './components/common/CompanyAccessGate';
+
+// 33 Screens imports
+import { Screen01SplashScreen } from './screens/Screen01SplashScreen';
+import { Screen02Login } from './screens/Screen02Login';
+import { Screen03Register } from './screens/Screen03Register';
+import { Screen04ForgotPassword } from './screens/Screen04ForgotPassword';
+import { Screen05CandidateProfileSetup } from './screens/Screen05CandidateProfileSetup';
+import { Screen06CvUpload } from './screens/Screen06CvUpload';
+import { Screen07ExtractedInfoReview } from './screens/Screen07ExtractedInfoReview';
+import { Screen08CandidateDashboard } from './screens/Screen08CandidateDashboard';
+import { Screen09JobListings } from './screens/Screen09JobListings';
+import { Screen10JobDetails } from './screens/Screen10JobDetails';
+import { Screen11ApplicationSubmitted } from './screens/Screen11ApplicationSubmitted';
+import { Screen12AssessmentInstructions } from './screens/Screen12AssessmentInstructions';
+import { Screen13AssessmentScreen } from './screens/Screen13AssessmentScreen';
+import { Screen14AssessmentResult } from './screens/Screen14AssessmentResult';
+import { Screen15SkillVerificationSummary } from './screens/Screen15SkillVerificationSummary';
+import { Screen16CandidateConfidenceScore } from './screens/Screen16CandidateConfidenceScore';
+import { Screen17CompetiaPassport } from './screens/Screen17CompetiaPassport';
+import { Screen18SkillHistory } from './screens/Screen18SkillHistory';
+import { Screen19MyApplications } from './screens/Screen19MyApplications';
+import { Screen20CompanyProfileSetup } from './screens/Screen20CompanyProfileSetup';
+import { Screen21EmployerDashboard } from './screens/Screen21EmployerDashboard';
+import { Screen22CreateJobVacancy } from './screens/Screen22CreateJobVacancy';
+import { Screen23JobRequirementsReview } from './screens/Screen23JobRequirementsReview';
+import { Screen24ApplicantsList } from './screens/Screen24ApplicantsList';
+import { Screen25CandidateComparisonTable } from './screens/Screen25CandidateComparisonTable';
+import { Screen26CandidateEvidenceDetail } from './screens/Screen26CandidateEvidenceDetail';
+import { Screen27VerifyViaLinkQr } from './screens/Screen27VerifyViaLinkQr';
+import { Screen28SubscriptionBilling } from './screens/Screen28SubscriptionBilling';
+import { Screen29AdminDashboard } from './screens/Screen29AdminDashboard';
+import { Screen30UserManagement } from './screens/Screen30UserManagement';
+import { Screen31AssessmentRulesCategories } from './screens/Screen31AssessmentRulesCategories';
+import { Screen32AiPerformanceMonitoring } from './screens/Screen32AiPerformanceMonitoring';
+import { Screen33AccessControl } from './screens/Screen33AccessControl';
+import { Screen34AdminRevenue } from './screens/Screen34AdminRevenue';
+
+const OTP_SESSION_STORAGE_KEY = 'competia_otp_uid';
+const PUBLIC_SCREENS: ScreenId[] = [1, 2, 3, 4, 27];
+
+const createEmptyBreakdown = (): ConfidenceBreakdown => ({
+  skillAssessment: 0,
+  problemSolving: 0,
+  practicalApplication: 0,
+  cvEvidence: 0,
+  skillConsistency: 0,
+});
+
+const createEmptyCandidateProfile = (user?: FirebaseUser | null): CandidateProfile => ({
+  fullName: user?.displayName || '',
+  email: user?.email || '',
+  phone: '',
+  city: '',
+  education: {
+    university: '',
+    degree: '',
+    graduationYear: '',
+    gpa: '',
+  },
+  experience: '',
+  preferredRole: '',
+  technicalSkills: [],
+  softSkills: [],
+  languages: [],
+  extractedProjects: [],
+  confidenceScore: 0,
+  verifiedCount: 0,
+  passportId: user ? `CP-PK-2026-${user.uid.slice(0, 6).toUpperCase()}` : undefined,
+});
+
+const createEmptyCompanyProfile = (user?: FirebaseUser | null): CompanyProfile => ({
+  ownerId: user?.uid,
+  companyName: '',
+  industry: '',
+  companySize: '10–50 Employees',
+  location: '',
+  website: '',
+  description: '',
+  hrContact: user?.displayName || '',
+  hrEmail: user?.email || '',
+  hrPhone: '',
+  planTier: 'pro',
+  creditsRemaining: 50,
+  monthlyCreditsLimit: 50,
+});
+
+const createInitialDraftJob = (companyName = ''): DraftJobVacancy => ({
+  title: 'Python Developer',
+  company: companyName,
+  department: 'Engineering & Cloud Architecture',
+  location: 'Islamabad / Hybrid',
+  type: 'Full-time',
+  salaryRange: 'PKR 140,000 – PKR 210,000 / month',
+  description:
+    'Seeking a backend Python Developer to build real-time data pipelines and RESTful microservices with clean algorithmic data transformations and PostgreSQL queries.',
+  education: "Bachelor's in Computer Science, Software Engineering or related",
+  minExperience: '1+ Years in Backend / Systems Development',
+  analyzedSkills: [
+    {
+      id: '1',
+      name: 'Python',
+      importance: 'Critical',
+      rationale: 'Core programming language specified for microservice data pipelines.',
+    },
+    {
+      id: '2',
+      name: 'Problem Solving',
+      importance: 'Critical',
+      rationale: 'Required to design linear-time indexing and avoid quadratic bottlenecks.',
+    },
+    {
+      id: '3',
+      name: 'SQL & Database Optimization',
+      importance: 'High',
+      rationale: 'Direct interaction with PostgreSQL schemas and window analytics.',
+    },
+  ],
+  responsibilities: [
+    'Design and maintain scalable Python microservices using FastAPI/Django.',
+    'Optimize PostgreSQL analytical queries with proper indexing and window functions.',
+  ],
+  qualifications: [
+    "Bachelor's in Computer Science or Software Engineering",
+    '1+ Years of hands-on backend engineering',
+  ],
+  assessmentDurationMinutes: 35,
+});
+
+const INITIAL_RULES: AssessmentRuleRecord[] = [
+  {
+    id: 'rule-1',
+    category: 'Software Development',
+    title: 'Python Customer Deduplication (CNIC & Phone Normalization)',
+    summary:
+      'Evaluates O(N) indexing, space-time complexity, and edge case phone conversions (+923xx vs 03xx).',
+    weightLabel: 'Weight: 30% · 15m',
+    status: 'Verified In Production',
+  },
+  {
+    id: 'rule-2',
+    category: 'Software Development',
+    title: 'Idempotent Token-Bucket Rate Limiter (REST Microservices)',
+    summary:
+      'Tests thread safety, memory encapsulation, and fractional token replenishment curves.',
+    weightLabel: 'Weight: 20% · 10m',
+    status: 'Verified In Production',
+  },
+  {
+    id: 'rule-3',
+    category: 'Software Development',
+    title: 'PostgreSQL Window Function Revenue Churn Cohort',
+    summary: 'Tests LAG() window logic, DATE_TRUNC, and index partition alignment.',
+    weightLabel: 'Weight: 25% · 10m',
+    status: 'Active',
+  },
+];
+
+function mapApplicationToApplicantRow(app: ApplicationRecord): ApplicantCandidate {
+  const name = app.candidateName || 'Candidate';
+  const initials =
+    name
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((p) => p[0].toUpperCase())
+      .join('') || 'CA';
+
+  const normalizedStatus: ApplicantCandidate['status'] =
+    app.status === 'Shortlisted'
+      ? 'Shortlisted'
+      : app.status === 'Interview Scheduled'
+      ? 'Interview Scheduled'
+      : app.status === 'Hired'
+      ? 'Hired'
+      : app.status === 'Rejected'
+      ? 'Rejected'
+      : app.status === 'Assessment Pending' || app.status === 'Applied'
+      ? 'Pending Assessment'
+      : 'Under Review';
+
+  const breakdown = app.breakdown || {
+    skillAssessment: Math.min(30, Math.round(((app.assessmentScore ?? 75) / 100) * 30)),
+    problemSolving: 20,
+    practicalApplication: 16,
+    cvEvidence: 12,
+    skillConsistency: 6,
+  };
+
+  return {
+    id: app.id,
+    applicationId: app.id,
+    ownerId: app.ownerId,
+    name,
+    avatar: initials,
+    email: 'verified-candidate@competia.ai',
+    phone: 'Protected via Competia',
+    location: app.company,
+    experience: `Applied to ${app.jobTitle}`,
+    keySkills:
+      app.verifiedSkillsSnapshot && app.verifiedSkillsSnapshot.length > 0
+        ? app.verifiedSkillsSnapshot.map((s) => s.name).slice(0, 4)
+        : ['Python', 'Problem Solving'],
+    assessmentScore: app.assessmentScore ?? 0,
+    confidenceScore: app.confidenceScore ?? 0,
+    verifiedSkillsCount: app.verifiedSkillsSnapshot?.length ?? 1,
+    status: normalizedStatus,
+    breakdown,
+    cvProject: `Real-time application for ${app.jobTitle} (${app.appliedDate})`,
+    assessmentEvidence:
+      app.evaluationSummary ||
+      (app.assessmentScore
+        ? `Assessed with practical score ${app.assessmentScore}%`
+        : 'Awaiting candidate completion of practical assessment.'),
+    integritySignals: 'Verified Firebase submission with rubric scoring telemetry.',
+    submittedCode: app.submittedCode,
+  };
+}
+
+export default function App() {
+  const [currentScreenId, setCurrentScreenId] = useState<ScreenId>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('verify')) return 27;
+    }
+    return 1;
+  });
+  const [activeRole, setActiveRole] = useState<'candidate' | 'employer' | 'admin'>('candidate');
+
+  // Real Firebase Auth, DB-Checked Role, Account Access Status & Post-Login OTP State
+  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [authInitialized, setAuthInitialized] = useState(false);
+  const [otpVerified, setOtpVerified] = useState<boolean>(false);
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
+  const [accountStatus, setAccountStatus] = useState<'Active' | 'Pending Review' | 'Suspended'>(
+    'Active'
+  );
+
+  // Strictly isolated Domain State per authenticated account (zero cross-user leakage)
+  const [candidateProfile, setCandidateProfile] = useState<CandidateProfile>(() =>
+    createEmptyCandidateProfile()
+  );
+  const [companyProfile, setCompanyProfile] = useState<CompanyProfile>(() =>
+    createEmptyCompanyProfile()
+  );
+  const [skills, setSkills] = useState<SkillItem[]>([]);
+  const [confidenceBreakdown, setConfidenceBreakdown] = useState<ConfidenceBreakdown>(() =>
+    createEmptyBreakdown()
+  );
+  const [passportRevoked, setPassportRevoked] = useState(false);
+  const [jobs, setJobs] = useState<JobListing[]>(INITIAL_JOBS);
+  const [selectedJob, setSelectedJob] = useState<JobListing>(INITIAL_JOBS[0]);
+  const [draftJob, setDraftJob] = useState<DraftJobVacancy>(() => createInitialDraftJob(''));
+  const [applications, setApplications] = useState<ApplicationRecord[]>([]);
+  const [latestApplication, setLatestApplication] = useState<ApplicationRecord | null>(null);
+  const [latestEvaluation, setLatestEvaluation] = useState<AssessmentEvaluationResult | null>(null);
+  const [applicants, setApplicants] = useState<ApplicantCandidate[]>([]);
+  const [selectedCandidate, setSelectedCandidate] = useState<ApplicantCandidate | null>(null);
+  const [assessmentRules, setAssessmentRules] = useState<AssessmentRuleRecord[]>(INITIAL_RULES);
+  const [escalatedCases, setEscalatedCases] = useState<EscalatedCaseRecord[]>([]);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [billingRecords, setBillingRecords] = useState<BillingRecordItem[]>([]);
+  const [platformUsers, setPlatformUsers] = useState<PlatformUserRecord[]>([]);
+  const [adminJobs, setAdminJobs] = useState<JobListing[]>([]);
+  const [adminApplications, setAdminApplications] = useState<ApplicationRecord[]>([]);
+  const [adminBillingRecords, setAdminBillingRecords] = useState<BillingRecordItem[]>([]);
+  const [adminCompanies, setAdminCompanies] = useState<CompanyProfile[]>([]);
+
+  const isAuthenticated = Boolean(firebaseUser && otpVerified);
+  const prevUidRef = useRef<string | null>(null);
+  const authMutationInFlightRef = useRef(false);
+  const authReadyRef = useRef({
+    hasUser: false,
+    otpVerified: false,
+    isAdmin: false,
+    role: 'candidate' as 'candidate' | 'employer' | 'admin',
+  });
+
+  const resetDomainState = useCallback((nextUser?: FirebaseUser | null) => {
+    setCandidateProfile(createEmptyCandidateProfile(nextUser));
+    setCompanyProfile(createEmptyCompanyProfile(nextUser));
+    setSkills([]);
+    setConfidenceBreakdown(createEmptyBreakdown());
+    setPassportRevoked(false);
+    setApplications([]);
+    setLatestApplication(null);
+    setLatestEvaluation(null);
+    setApplicants([]);
+    setSelectedCandidate(null);
+    setBillingRecords([]);
+    setNotifications([]);
+    setAdminJobs([]);
+    setAdminApplications([]);
+    setAdminBillingRecords([]);
+    setAdminCompanies([]);
+    setPlatformUsers([]);
+    setEscalatedCases([]);
+    setDraftJob(createInitialDraftJob(''));
+  }, []);
+
+  useEffect(() => {
+    authReadyRef.current = {
+      hasUser: Boolean(firebaseUser),
+      otpVerified,
+      isAdmin: isAdminUser,
+      role: activeRole,
+    };
+  }, [firebaseUser, otpVerified, isAdminUser, activeRole]);
+
+  // Firebase Auth listener & strict DB role/access hydration
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      setFirebaseUser(user);
+      if (!user) {
+        prevUidRef.current = null;
+        authReadyRef.current = {
+          hasUser: false,
+          otpVerified: false,
+          isAdmin: false,
+          role: 'candidate',
+        };
+        setOtpVerified(false);
+        setIsAdminUser(false);
+        setActiveRole('candidate');
+        setAccountStatus('Active');
+        resetDomainState(null);
+        setAuthInitialized(true);
+        return;
+      }
+
+      if (prevUidRef.current !== user.uid) {
+        prevUidRef.current = user.uid;
+        resetDomainState(user);
+      }
+
+      const tabOtpUid =
+        typeof window !== 'undefined'
+          ? window.sessionStorage.getItem(OTP_SESSION_STORAGE_KEY)
+          : null;
+      const isTabOtpValid = tabOtpUid === user.uid;
+      authReadyRef.current = {
+        hasUser: true,
+        otpVerified: isTabOtpValid,
+        isAdmin: authReadyRef.current.isAdmin,
+        role: authReadyRef.current.role,
+      };
+      setOtpVerified(isTabOtpValid);
+
+      if (authMutationInFlightRef.current) {
+        setAuthInitialized(true);
+        return;
+      }
+
+      try {
+        const access = await resolveUserAccessFromFirestore(user);
+        const effectiveRole: 'candidate' | 'employer' | 'admin' = access.role;
+        const adminCapable = effectiveRole === 'admin';
+
+        authReadyRef.current = {
+          hasUser: true,
+          otpVerified: isTabOtpValid,
+          isAdmin: adminCapable,
+          role: effectiveRole,
+        };
+        setIsAdminUser(adminCapable);
+        setAccountStatus(access.status);
+        setActiveRole(effectiveRole);
+
+        if (effectiveRole === 'candidate') {
+          const remoteWorkspace = await loadCandidateWorkspaceFromFirestore(user);
+          if (remoteWorkspace?.profile) {
+            const base = createEmptyCandidateProfile(user);
+            setCandidateProfile({
+              ...base,
+              ...remoteWorkspace.profile,
+              education: {
+                ...base.education,
+                ...(remoteWorkspace.profile.education || {}),
+              },
+            });
+          } else {
+            setCandidateProfile(createEmptyCandidateProfile(user));
+          }
+          setSkills(remoteWorkspace?.skills || []);
+          setConfidenceBreakdown(remoteWorkspace?.breakdown || createEmptyBreakdown());
+        }
+
+        if (effectiveRole === 'employer') {
+          const remoteCompany = await loadCompanyProfileFromFirestore(user);
+          if (remoteCompany) {
+            setCompanyProfile(remoteCompany);
+            setDraftJob((prev) => ({ ...prev, company: remoteCompany.companyName }));
+          } else {
+            setCompanyProfile(createEmptyCompanyProfile(user));
+          }
+        }
+      } catch {
+        // Keep fresh empty user defaults if first login profile hasn't been created yet
+      } finally {
+        setAuthInitialized(true);
+      }
+    });
+
+    return () => unsubscribe();
+  }, [resetDomainState]);
+
+  // Route Guard: protect authenticated & strictly role-isolated portals
+  useEffect(() => {
+    if (!authInitialized) return;
+    if (!isAuthenticated && !PUBLIC_SCREENS.includes(currentScreenId)) {
+      setCurrentScreenId(2);
+      return;
+    }
+    if (isAuthenticated && (currentScreenId === 2 || currentScreenId === 3)) {
+      setCurrentScreenId(
+        activeRole === 'admin' ? 29 : activeRole === 'employer' ? 21 : 8
+      );
+      return;
+    }
+    if (isAuthenticated) {
+      if (
+        activeRole === 'candidate' &&
+        ((currentScreenId >= 20 && currentScreenId <= 26) ||
+          currentScreenId === 28 ||
+          currentScreenId >= 29)
+      ) {
+        setCurrentScreenId(8);
+        return;
+      }
+      if (
+        activeRole === 'employer' &&
+        ((currentScreenId >= 5 && currentScreenId <= 19) || currentScreenId >= 29)
+      ) {
+        setCurrentScreenId(21);
+        return;
+      }
+      if (
+        activeRole === 'admin' &&
+        currentScreenId >= 5 &&
+        currentScreenId <= 28 &&
+        currentScreenId !== 27
+      ) {
+        setCurrentScreenId(29);
+        return;
+      }
+    }
+  }, [authInitialized, isAuthenticated, currentScreenId, activeRole]);
+
+  // Real-time Firestore onSnapshot listeners strictly scoped to the user's DB role
+  useEffect(() => {
+    if (!firebaseUser || !otpVerified) return;
+
+    const unsubscribers: Array<() => void> = [];
+
+    // 0. Live User Account Role & Access Status (so Admin approval/role changes reflect immediately)
+    unsubscribers.push(
+      subscribeUserAccountAccess(firebaseUser, (access) => {
+        setAccountStatus(access.status);
+        const adminCapable = access.role === 'admin';
+        setIsAdminUser(adminCapable);
+        authReadyRef.current.isAdmin = adminCapable;
+        authReadyRef.current.role = access.role;
+        setActiveRole(access.role);
+      })
+    );
+
+    // 1. Live Jobs Marketplace (for Candidate discovery & Employer own-job sync)
+    if (activeRole === 'candidate' || activeRole === 'employer') {
+      unsubscribers.push(
+        subscribeJobs((remoteJobs) => {
+          if (remoteJobs.length > 0) {
+            setJobs((prev) => {
+              const seen = new Set(remoteJobs.map((j) => j.id));
+              return [...remoteJobs, ...prev.filter((j) => !seen.has(j.id))];
+            });
+          }
+        })
+      );
+    }
+
+    // 2. Live Notifications Bell stream (strictly own notifications)
+    unsubscribers.push(
+      subscribeNotifications(firebaseUser.uid, (items) => {
+        setNotifications(items);
+      })
+    );
+
+    // 3. Live Candidate Applications (strictly own applications where ownerId == uid)
+    if (activeRole === 'candidate') {
+      unsubscribers.push(
+        subscribeUserApplications(firebaseUser.uid, (remoteApps) => {
+          setApplications(remoteApps);
+          setLatestApplication(remoteApps[0] || null);
+        })
+      );
+    }
+
+    // 4. Approved Employer real-time applicant pipeline & billing ledger (strictly own records)
+    if (activeRole === 'employer' && accountStatus === 'Active') {
+      unsubscribers.push(
+        subscribeEmployerApplications(firebaseUser.uid, (empApps) => {
+          const liveApplicants = empApps.map(mapApplicationToApplicantRow);
+          setApplicants(liveApplicants);
+          setSelectedCandidate((curr) => {
+            if (liveApplicants.length === 0) return null;
+            const updated = curr ? liveApplicants.find((a) => a.id === curr.id) : undefined;
+            return updated || liveApplicants[0];
+          });
+        })
+      );
+
+      unsubscribers.push(
+        subscribeBillingRecords(firebaseUser.uid, (records) => {
+          setBillingRecords(records);
+        })
+      );
+    }
+
+    // 5. Admin real-time Platform Overview, Access Control Directory, Jobs, Applications & Rules
+    if (activeRole === 'admin') {
+      unsubscribers.push(
+        subscribeAssessmentRules((remoteRules) => {
+          if (remoteRules.length > 0) {
+            setAssessmentRules(remoteRules);
+          }
+        })
+      );
+
+      unsubscribers.push(
+        subscribeEscalatedCases((remoteCases) => {
+          setEscalatedCases(remoteCases);
+        })
+      );
+
+      unsubscribers.push(
+        subscribeAdminUsersDirectory((remoteUsers) => {
+          setPlatformUsers(remoteUsers);
+        })
+      );
+
+      unsubscribers.push(
+        subscribeAdminAllJobs((allJobs) => {
+          setAdminJobs(allJobs);
+        })
+      );
+
+      unsubscribers.push(
+        subscribeAdminAllApplications((allApps) => {
+          setAdminApplications(allApps);
+        })
+      );
+
+      unsubscribers.push(
+        subscribeAdminAllBillingRecords((allRecords) => {
+          setAdminBillingRecords(allRecords);
+        })
+      );
+
+      unsubscribers.push(
+        subscribeAdminAllCompanies((allCompanies) => {
+          setAdminCompanies(allCompanies);
+        })
+      );
+    }
+
+    return () => {
+      unsubscribers.forEach((fn) => fn());
+    };
+  }, [firebaseUser, otpVerified, activeRole, accountStatus]);
+
+  // Navigation handler with strict single-role enforcement
+  const handleNavigate = useCallback((id: ScreenId) => {
+    const authedNow = authReadyRef.current.hasUser && authReadyRef.current.otpVerified;
+    const dbRoleNow = authReadyRef.current.role;
+
+    if (!authedNow && !PUBLIC_SCREENS.includes(id)) {
+      setCurrentScreenId(2);
+      return;
+    }
+
+    if (authedNow) {
+      if (
+        dbRoleNow === 'candidate' &&
+        ((id >= 20 && id <= 26) || id === 28 || id >= 29)
+      ) {
+        return;
+      }
+      if (dbRoleNow === 'employer' && ((id >= 5 && id <= 19) || id >= 29)) {
+        return;
+      }
+      if (dbRoleNow === 'admin' && id >= 5 && id <= 28 && id !== 27) {
+        return;
+      }
+    } else if (id >= 29) {
+      return;
+    }
+
+    setCurrentScreenId(id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  // Real Auth Handlers
+  const handleSignInGoogle = async (role: 'candidate' | 'employer') => {
+    authMutationInFlightRef.current = true;
+    try {
+      const res = await signInWithGoogleAccount(role);
+      const adminCapable = res.resolvedRole === 'admin';
+      authReadyRef.current = {
+        hasUser: true,
+        otpVerified: false,
+        isAdmin: adminCapable,
+        role: res.resolvedRole,
+      };
+      setFirebaseUser(res.user);
+      setActiveRole(res.resolvedRole);
+      setIsAdminUser(adminCapable);
+      setAccountStatus(res.accountStatus);
+      setOtpVerified(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
+      }
+      return res;
+    } finally {
+      authMutationInFlightRef.current = false;
+    }
+  };
+
+  const handleSignInEmailPassword = async (email: string, password: string) => {
+    authMutationInFlightRef.current = true;
+    try {
+      const res = await signInWithEmailPasswordAccount(email, password);
+      const adminCapable = res.resolvedRole === 'admin';
+      authReadyRef.current = {
+        hasUser: true,
+        otpVerified: false,
+        isAdmin: adminCapable,
+        role: res.resolvedRole,
+      };
+      setFirebaseUser(res.user);
+      setActiveRole(res.resolvedRole);
+      setIsAdminUser(adminCapable);
+      setAccountStatus(res.accountStatus);
+      setOtpVerified(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
+      }
+      return res;
+    } finally {
+      authMutationInFlightRef.current = false;
+    }
+  };
+
+  const handleRegisterEmailPassword = async (payload: {
+    fullName: string;
+    email: string;
+    phone: string;
+    password: string;
+    role: 'candidate' | 'employer';
+  }) => {
+    authMutationInFlightRef.current = true;
+    try {
+      const user = await registerWithEmailPasswordAccount(payload);
+      authReadyRef.current = {
+        hasUser: true,
+        otpVerified: false,
+        isAdmin: false,
+        role: payload.role,
+      };
+      setFirebaseUser(user);
+      setActiveRole(payload.role);
+      setIsAdminUser(false);
+      setAccountStatus(payload.role === 'employer' ? 'Pending Review' : 'Active');
+      setOtpVerified(false);
+      if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
+      }
+      return user;
+    } finally {
+      authMutationInFlightRef.current = false;
+    }
+  };
+
+  const handleCompleteOtpVerification = async (
+    user: FirebaseUser,
+    role: 'candidate' | 'employer' | 'admin',
+    targetScreen?: ScreenId
+  ) => {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.setItem(OTP_SESSION_STORAGE_KEY, user.uid);
+    }
+
+    let resolvedAccess = { role, status: accountStatus };
+    try {
+      resolvedAccess = await resolveUserAccessFromFirestore(user);
+    } catch {
+      // Fallback to provided role if doc isn't readable yet
+    }
+
+    const effectiveRole: 'candidate' | 'employer' | 'admin' = resolvedAccess.role;
+    const adminCapable = effectiveRole === 'admin';
+
+    authReadyRef.current = {
+      hasUser: true,
+      otpVerified: true,
+      isAdmin: adminCapable,
+      role: effectiveRole,
+    };
+    setFirebaseUser(user);
+    setAccountStatus(resolvedAccess.status);
+    setOtpVerified(true);
+    setActiveRole(effectiveRole);
+    setIsAdminUser(adminCapable);
+
+    let nextScreen: ScreenId = adminCapable ? 29 : effectiveRole === 'employer' ? 21 : 8;
+    if (targetScreen) {
+      if (adminCapable && targetScreen >= 29 && targetScreen <= 34) {
+        nextScreen = targetScreen;
+      } else if (effectiveRole === 'employer' && targetScreen >= 20 && targetScreen <= 28) {
+        nextScreen = targetScreen;
+      } else if (effectiveRole === 'candidate' && targetScreen >= 5 && targetScreen <= 19) {
+        nextScreen = targetScreen;
+      }
+    }
+
+    setCurrentScreenId(nextScreen);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    try {
+      await markUserOtpVerifiedInFirestore(user);
+      if (effectiveRole === 'candidate') {
+        const nextProfile: CandidateProfile = {
+          ...candidateProfile,
+          fullName: user.displayName || candidateProfile.fullName,
+          email: user.email || candidateProfile.email,
+          passportId:
+            candidateProfile.passportId || `CP-PK-2026-${user.uid.slice(0, 6).toUpperCase()}`,
+        };
+        setCandidateProfile(nextProfile);
+        await saveCandidateWorkspaceToFirestore(user, nextProfile, skills, confidenceBreakdown);
+      } else if (effectiveRole === 'employer') {
+        const remoteCompany = await loadCompanyProfileFromFirestore(user);
+        if (remoteCompany) {
+          setCompanyProfile(remoteCompany);
+          setDraftJob((prev) => ({ ...prev, company: remoteCompany.companyName }));
+        } else {
+          setCompanyProfile(createEmptyCompanyProfile(user));
+        }
+      }
+    } catch {
+      // Non-blocking sync
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
+    }
+    prevUidRef.current = null;
+    authReadyRef.current = {
+      hasUser: false,
+      otpVerified: false,
+      isAdmin: false,
+      role: 'candidate',
+    };
+    setOtpVerified(false);
+    setIsAdminUser(false);
+    setActiveRole('candidate');
+    setAccountStatus('Active');
+    resetDomainState(null);
+    await signOutAccount();
+    setFirebaseUser(null);
+    setCurrentScreenId(1);
+  };
+
+  // Workspace Persistence Handler
+  const handleSaveWorkspace = async (
+    profileOverride?: CandidateProfile,
+    skillsOverride?: SkillItem[],
+    breakdownOverride?: ConfidenceBreakdown
+  ) => {
+    const prof = profileOverride || candidateProfile;
+    const skList = skillsOverride || skills;
+    const bd = breakdownOverride || confidenceBreakdown;
+    if (firebaseUser) {
+      await saveCandidateWorkspaceToFirestore(firebaseUser, prof, skList, bd);
+    }
+  };
+
+  // Toggle Passport Revocation
+  const handleTogglePassportRevoked = async (revoked: boolean) => {
+    setPassportRevoked(revoked);
+    if (firebaseUser) {
+      const passportId =
+        candidateProfile.passportId || `CP-PK-2026-${firebaseUser.uid.slice(0, 6).toUpperCase()}`;
+      await upsertPassportToFirestore(firebaseUser, passportId, candidateProfile, skills, revoked);
+    }
+  };
+
+  // Company Profile Persistence
+  const handleSaveCompanyProfile = async (nextCompany: CompanyProfile) => {
+    setCompanyProfile(nextCompany);
+    setDraftJob((prev) => ({ ...prev, company: nextCompany.companyName }));
+    if (firebaseUser) {
+      await saveCompanyProfileToFirestore(firebaseUser, nextCompany);
+    }
+  };
+
+  // Job Application Handler + Real-time Employer Notification
+  const handleApplyJob = async (job: JobListing) => {
+    const existing = applications.find(
+      (a) => a.jobId === job.id && (!firebaseUser || a.ownerId === firebaseUser.uid)
+    );
+    if (existing) {
+      setLatestApplication(existing);
+      return;
+    }
+
+    const newApp: ApplicationRecord = {
+      id: `APP-${Date.now().toString().slice(-6)}`,
+      ownerId: firebaseUser?.uid,
+      employerOwnerId: job.ownerId,
+      jobId: job.id,
+      jobTitle: job.title,
+      company: job.company,
+      candidateName: candidateProfile.fullName,
+      appliedDate: new Date().toLocaleDateString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+      }),
+      status: 'Assessment Pending',
+      confidenceScore: candidateProfile.confidenceScore,
+    };
+
+    setApplications((prev) => [newApp, ...prev]);
+    setLatestApplication(newApp);
+    setJobs((prev) =>
+      prev.map((j) => (j.id === job.id ? { ...j, applicantsCount: j.applicantsCount + 1 } : j))
+    );
+
+    if (firebaseUser) {
+      await saveApplicationToFirestore(firebaseUser, newApp, false);
+      if (job.ownerId) {
+        await createNotificationToFirestore(firebaseUser.uid, {
+          recipientId: job.ownerId,
+          title: 'New Application Received',
+          description: `${candidateProfile.fullName} applied for ${job.title}.`,
+          category: 'application',
+          targetScreen: 24,
+        }).catch(() => {});
+      }
+    }
+  };
+
+  // Assessment AI Evaluation Handler -> Persist Profile, Passport, Application & Employer Notification
+  const handleAssessmentEvaluated = async (result: AssessmentEvaluationResult) => {
+    setLatestEvaluation(result);
+
+    const newStatus = result.overallScore >= 70 ? 'VERIFIED' : 'TESTED';
+    const targetSkillLower = result.skillTested.toLowerCase();
+
+    const matchedExisting = skills.some(
+      (s) =>
+        s.name.toLowerCase().includes(targetSkillLower) ||
+        targetSkillLower.includes(s.name.toLowerCase())
+    );
+
+    const updatedSkills: SkillItem[] = matchedExisting
+      ? skills.map((s) =>
+          s.name.toLowerCase().includes(targetSkillLower) ||
+          targetSkillLower.includes(s.name.toLowerCase())
+            ? {
+                ...s,
+                status: newStatus,
+                score: result.overallScore,
+                confidence: result.overallScore >= 75 ? 'High' : 'Medium',
+                evidenceSource: `AI Practical Assessment #${result.taskId}`,
+                verifiedAt: result.evaluatedAt,
+                verifiedNotes: result.evaluationSummary,
+              }
+            : s
+        )
+      : [
+          {
+            id: `sk-${Date.now()}`,
+            name: result.skillTested,
+            category: 'technical',
+            status: newStatus,
+            confidence: result.overallScore >= 75 ? 'High' : 'Medium',
+            score: result.overallScore,
+            evidenceSource: `AI Practical Assessment #${result.taskId}`,
+            verifiedAt: result.evaluatedAt,
+            verifiedNotes: result.evaluationSummary,
+          },
+          ...skills,
+        ];
+
+    setSkills(updatedSkills);
+
+    const nextBreakdown: ConfidenceBreakdown = {
+      skillAssessment: Math.min(
+        30,
+        Math.max(10, Math.round((result.dimensions.technicalSkill / 100) * 30))
+      ),
+      problemSolving: Math.min(
+        25,
+        Math.max(8, Math.round((result.dimensions.problemSolving / 100) * 25))
+      ),
+      practicalApplication: Math.min(
+        20,
+        Math.max(6, Math.round((result.dimensions.practicalApplication / 100) * 20))
+      ),
+      cvEvidence: Math.min(
+        15,
+        Math.max(
+          9,
+          Math.round(
+            updatedSkills.length * 1.5 +
+              (candidateProfile.extractedProjects?.length || 1) * 2
+          )
+        )
+      ),
+      skillConsistency: Math.min(
+        10,
+        Math.max(4, Math.round((result.dimensions.consistencyEdgeCases / 100) * 10))
+      ),
+    };
+
+    const nextConfidenceScore = Math.min(
+      100,
+      nextBreakdown.skillAssessment +
+        nextBreakdown.problemSolving +
+        nextBreakdown.practicalApplication +
+        nextBreakdown.cvEvidence +
+        nextBreakdown.skillConsistency
+    );
+    const verifiedCount = updatedSkills.filter((s) => s.status === 'VERIFIED').length;
+
+    const updatedProfile: CandidateProfile = {
+      ...candidateProfile,
+      confidenceScore: nextConfidenceScore,
+      verifiedCount,
+      passportId:
+        candidateProfile.passportId ||
+        (firebaseUser ? `CP-PK-2026-${firebaseUser.uid.slice(0, 6).toUpperCase()}` : undefined),
+    };
+
+    setConfidenceBreakdown(nextBreakdown);
+    setCandidateProfile(updatedProfile);
+
+    const existingForJob = applications.find(
+      (a) => a.jobId === selectedJob.id && (!firebaseUser || a.ownerId === firebaseUser.uid)
+    );
+
+    const appToSave: ApplicationRecord = {
+      id:
+        existingForJob?.id ||
+        `APP-${selectedJob.id.toUpperCase()}-${Date.now().toString().slice(-4)}`,
+      ownerId: firebaseUser?.uid,
+      employerOwnerId: selectedJob.ownerId || existingForJob?.employerOwnerId,
+      jobId: selectedJob.id,
+      jobTitle: selectedJob.title,
+      company: selectedJob.company,
+      candidateName: updatedProfile.fullName,
+      appliedDate:
+        existingForJob?.appliedDate ||
+        new Date().toLocaleDateString('en-GB', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+      status: 'Assessment Completed',
+      assessmentScore: result.overallScore,
+      confidenceScore: nextConfidenceScore,
+      submittedCode: result.submittedCode,
+      evaluationSummary: result.evaluationSummary,
+      breakdown: nextBreakdown,
+      verifiedSkillsSnapshot: updatedSkills
+        .filter((s) => s.status === 'VERIFIED' || s.status === 'TESTED')
+        .map((s) => ({ name: s.name, score: s.score }))
+        .slice(0, 10),
+    };
+
+    setLatestApplication(appToSave);
+    setApplications((prev) => {
+      const idx = prev.findIndex(
+        (a) => a.jobId === selectedJob.id || a.id === appToSave.id
+      );
+      if (idx >= 0) {
+        const clone = [...prev];
+        clone[idx] = { ...clone[idx], ...appToSave };
+        return clone;
+      }
+      return [appToSave, ...prev];
+    });
+
+    if (firebaseUser) {
+      await saveCandidateWorkspaceToFirestore(
+        firebaseUser,
+        updatedProfile,
+        updatedSkills,
+        nextBreakdown
+      );
+      await saveApplicationToFirestore(firebaseUser, appToSave, Boolean(existingForJob));
+      await createNotificationToFirestore(firebaseUser.uid, {
+        recipientId: selectedJob.ownerId || firebaseUser.uid,
+        title: 'Assessment Completed',
+        description: `${updatedProfile.fullName} scored ${result.overallScore}% on ${selectedJob.title} (Confidence ${nextConfidenceScore}/100).`,
+        category: 'assessment',
+        targetScreen: selectedJob.ownerId ? 26 : 14,
+      }).catch(() => {});
+    }
+  };
+
+  // Employer Hiring Decision Handler + Real-time Candidate Notification
+  const handleEmployerDecision = async (
+    candidate: ApplicantCandidate,
+    decision: 'Shortlisted' | 'Interview Scheduled' | 'Hired' | 'Rejected' | 'Under HR Review',
+    interviewDetails?: string
+  ) => {
+    const mappedUiStatus: ApplicantCandidate['status'] =
+      decision === 'Under HR Review' ? 'Under Review' : decision;
+
+    setApplicants((prev) =>
+      prev.map((a) =>
+        a.id === candidate.id ? { ...a, status: mappedUiStatus } : a
+      )
+    );
+    setSelectedCandidate((prev) =>
+      prev && prev.id === candidate.id ? { ...prev, status: mappedUiStatus } : prev
+    );
+
+    setApplications((prev) =>
+      prev.map((app) =>
+        app.id === (candidate.applicationId || candidate.id)
+          ? {
+              ...app,
+              status: decision as ApplicationStatus,
+              ...(interviewDetails ? { interviewDetails } : {}),
+            }
+          : app
+      )
+    );
+
+    if (firebaseUser && candidate.applicationId) {
+      await updateApplicationHiringDecisionToFirestore(
+        candidate.applicationId,
+        decision as ApplicationStatus,
+        interviewDetails
+      );
+      if (candidate.ownerId) {
+        await createNotificationToFirestore(firebaseUser.uid, {
+          recipientId: candidate.ownerId,
+          title: `Application Status: ${decision}`,
+          description: interviewDetails
+            ? `${companyProfile.companyName} updated your application: ${decision} (${interviewDetails})`
+            : `${companyProfile.companyName} updated your application status to ${decision}.`,
+          category: 'hiring',
+          targetScreen: 19,
+        }).catch(() => {});
+      }
+    }
+  };
+
+  // Publish New Job Vacancy
+  const handlePublishJob = async (draft: DraftJobVacancy) => {
+    const newJob: JobListing = {
+      id: `job-${Date.now()}`,
+      ownerId: firebaseUser?.uid,
+      title: draft.title,
+      company: draft.company || companyProfile.companyName,
+      location: draft.location,
+      type: draft.type || 'Full-time',
+      salaryRange: draft.salaryRange,
+      department: draft.department,
+      description: draft.description,
+      requiredSkills: draft.analyzedSkills.map((s) => ({
+        name: s.name,
+        priority: s.importance === 'Low' ? 'Medium' : s.importance,
+        rationale: s.rationale,
+      })),
+      responsibilities: draft.responsibilities,
+      qualifications: [draft.education, draft.minExperience, ...draft.qualifications].slice(0, 4),
+      assessmentDurationMinutes: draft.assessmentDurationMinutes || 35,
+      applicantsCount: 0,
+      postedDate: 'Just now',
+      status: 'Open',
+    };
+
+    setJobs((prev) => [newJob, ...prev]);
+    setSelectedJob(newJob);
+
+    if (firebaseUser) {
+      await saveJobToFirestore(firebaseUser, newJob);
+    }
+  };
+
+  // Billing & Credits Recording Handler
+  const handleRecordBilling = async (payload: {
+    planTier: 'basic' | 'pro' | 'enterprise';
+    paymentMethod: 'jazzcash' | 'easypaisa' | 'card';
+    amountPkr: number;
+    creditsAdded: number;
+    referenceCode: string;
+  }) => {
+    const nextCredits = companyProfile.creditsRemaining + payload.creditsAdded;
+    const nextMonthlyLimit =
+      payload.planTier === 'enterprise' ? 1000 : payload.planTier === 'pro' ? 250 : 50;
+    const updatedCompany: CompanyProfile = {
+      ...companyProfile,
+      planTier: payload.planTier,
+      creditsRemaining: nextCredits,
+      monthlyCreditsLimit: Math.max(nextMonthlyLimit, nextCredits),
+    };
+    setCompanyProfile(updatedCompany);
+
+    if (firebaseUser) {
+      const safeCompanyName = (
+        updatedCompany.companyName ||
+        firebaseUser.displayName ||
+        'Subscribed Company'
+      ).trim();
+      await saveCompanyProfileToFirestore(firebaseUser, {
+        ...updatedCompany,
+        companyName: safeCompanyName.length >= 2 ? safeCompanyName : 'Subscribed Company',
+      });
+      await recordBillingTransactionToFirestore(firebaseUser, {
+        companyName: safeCompanyName.length >= 2 ? safeCompanyName : 'Subscribed Company',
+        planTier: payload.planTier,
+        amountPkr: payload.amountPkr,
+        creditsAdded: payload.creditsAdded,
+        paymentMethod: payload.paymentMethod,
+        referenceCode: payload.referenceCode,
+        status: 'Recorded (Manual/Simulated)',
+      });
+    }
+  };
+
+  // Admin Rule Add
+  const handleAddRule = async (rule: AssessmentRuleRecord) => {
+    setAssessmentRules((prev) => [rule, ...prev]);
+    if (firebaseUser && isAdminUser) {
+      await saveAssessmentRuleToFirestore(firebaseUser, rule);
+    }
+  };
+
+  // Admin Escalated Case Resolve
+  const handleResolveCase = async (
+    id: string,
+    action: 'Approved' | 'Interview Requested'
+  ) => {
+    let resolvedItem: EscalatedCaseRecord | undefined;
+    setEscalatedCases((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          resolvedItem = { ...c, status: action, resolvedBy: firebaseUser?.email || 'Admin' };
+          return resolvedItem;
+        }
+        return c;
+      })
+    );
+
+    if (resolvedItem && firebaseUser && isAdminUser) {
+      await saveEscalatedCaseResolutionToFirestore(firebaseUser, resolvedItem);
+    }
+  };
+
+  // Admin User Status Update
+  const handleToggleUserStatusByAdmin = async (
+    uid: string,
+    nextStatus: 'Active' | 'Suspended' | 'Pending Review'
+  ) => {
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.uid === uid ? { ...u, status: nextStatus } : u))
+    );
+    if (firebaseUser && isAdminUser) {
+      await updateUserStatusByAdmin(uid, nextStatus);
+    }
+  };
+
+  // Admin Role & Company Login Access Update (Screen 33)
+  const handleUpdateUserRoleAndStatusByAdmin = async (
+    uid: string,
+    nextRole: 'candidate' | 'employer' | 'admin',
+    nextStatus: 'Active' | 'Suspended' | 'Pending Review'
+  ) => {
+    if (!firebaseUser || !isAdminUser) return;
+    setPlatformUsers((prev) =>
+      prev.map((u) => (u.uid === uid ? { ...u, role: nextRole, status: nextStatus } : u))
+    );
+    await updateUserRoleAndStatusByAdmin(firebaseUser, uid, nextRole, nextStatus);
+    await createNotificationToFirestore(firebaseUser.uid, {
+      recipientId: uid,
+      title:
+        nextRole === 'employer' && nextStatus === 'Active'
+          ? 'Company Login Access Approved'
+          : 'Account Role & Access Updated',
+      description:
+        nextRole === 'employer' && nextStatus === 'Active'
+          ? 'An administrator has approved your Enterprise company login access. Your HR workspace is now unlocked.'
+          : `Your database role is set to ${nextRole} (${nextStatus}).`,
+      category: 'verification',
+      targetScreen: nextRole === 'admin' ? 29 : nextRole === 'employer' ? 21 : 8,
+    }).catch(() => {});
+  };
+
+  const handleProvisionUserByAdmin = async (payload: {
+    fullName: string;
+    email: string;
+    phone?: string;
+    password: string;
+    role: 'candidate' | 'employer' | 'admin';
+    status?: 'Active' | 'Pending Review';
+  }) => {
+    if (!firebaseUser || !isAdminUser) {
+      throw new Error('Only signed-in administrators can provision accounts.');
+    }
+    return provisionUserAccountByAdmin(firebaseUser, payload);
+  };
+
+  // Notification Actions
+  const handleMarkNotificationRead = async (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, unread: false } : n)));
+    if (firebaseUser) {
+      await markNotificationReadToFirestore(id).catch(() => {});
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    const unreadIds = notifications.filter((n) => n.unread).map((n) => n.id);
+    setNotifications((prev) => prev.map((n) => ({ ...n, unread: false })));
+    if (firebaseUser) {
+      await Promise.all(
+        unreadIds.map((id) => markNotificationReadToFirestore(id).catch(() => {}))
+      );
+    }
+  };
+
+  const pendingReviewsCount = escalatedCases.filter(
+    (c) => c.status === 'Review Required'
+  ).length;
+  const pendingCompanyCount = platformUsers.filter(
+    (u) => u.role === 'employer' && u.status === 'Pending Review'
+  ).length;
+  const totalPlatformRevenuePkr = adminBillingRecords.reduce(
+    (sum, r) => sum + (Number(r.amountPkr) || 0),
+    0
+  );
+  const subscribedCompaniesCount = Math.max(
+    adminCompanies.length,
+    new Set(adminBillingRecords.map((r) => r.ownerId || r.companyName).filter(Boolean)).size
+  );
+  const employerOwnJobs = jobs.filter((j) => firebaseUser && j.ownerId === firebaseUser.uid);
+
+  const renderActiveScreen = () => {
+    switch (currentScreenId) {
+      case 1:
+        return (
+          <Screen01SplashScreen
+            onNavigate={handleNavigate}
+            firebaseUser={firebaseUser}
+            otpVerified={otpVerified}
+            activeRole={activeRole}
+          />
+        );
+      case 2:
+        return (
+          <Screen02Login
+            onNavigate={handleNavigate}
+            onRoleChange={setActiveRole}
+            firebaseUser={firebaseUser}
+            otpVerified={otpVerified}
+            activeRole={activeRole}
+            onSignInGoogle={handleSignInGoogle}
+            onSignInEmailPassword={handleSignInEmailPassword}
+            onCompleteOtpVerification={handleCompleteOtpVerification}
+            onSignOut={handleSignOut}
+          />
+        );
+      case 3:
+        return (
+          <Screen03Register
+            onNavigate={handleNavigate}
+            onRoleChange={setActiveRole}
+            candidateProfile={candidateProfile}
+            setCandidateProfile={setCandidateProfile}
+            onSignInGoogle={handleSignInGoogle}
+            onRegisterEmailPassword={handleRegisterEmailPassword}
+            onCompleteOtpVerification={handleCompleteOtpVerification}
+          />
+        );
+      case 4:
+        return <Screen04ForgotPassword onNavigate={handleNavigate} />;
+      case 5:
+        return (
+          <Screen05CandidateProfileSetup
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            setCandidateProfile={setCandidateProfile}
+            onSaveProfile={(p) => handleSaveWorkspace(p)}
+          />
+        );
+      case 6:
+        return (
+          <Screen06CvUpload
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            setCandidateProfile={setCandidateProfile}
+            skills={skills}
+            setSkills={setSkills}
+            onSaveWorkspace={(p, s) => handleSaveWorkspace(p, s)}
+          />
+        );
+      case 7:
+        return (
+          <Screen07ExtractedInfoReview
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            skills={skills}
+            setSkills={setSkills}
+            onConfirmReview={() => handleSaveWorkspace()}
+          />
+        );
+      case 8:
+        return (
+          <Screen08CandidateDashboard
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            skills={skills}
+            applications={applications}
+            confidenceBreakdown={confidenceBreakdown}
+          />
+        );
+      case 9:
+        return (
+          <Screen09JobListings
+            onNavigate={handleNavigate}
+            jobs={jobs}
+            onSelectJob={setSelectedJob}
+            applicationsCount={applications.length}
+          />
+        );
+      case 10:
+        return (
+          <Screen10JobDetails
+            onNavigate={handleNavigate}
+            selectedJob={selectedJob}
+            onApplyJob={handleApplyJob}
+            alreadyApplied={applications.some(
+              (a) =>
+                a.jobId === selectedJob.id &&
+                (!firebaseUser || a.ownerId === firebaseUser.uid)
+            )}
+          />
+        );
+      case 11:
+        return (
+          <Screen11ApplicationSubmitted
+            onNavigate={handleNavigate}
+            selectedJob={selectedJob}
+            latestApplication={latestApplication}
+          />
+        );
+      case 12:
+        return (
+          <Screen12AssessmentInstructions
+            onNavigate={handleNavigate}
+            selectedJob={selectedJob}
+          />
+        );
+      case 13:
+        return (
+          <Screen13AssessmentScreen
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            selectedJob={selectedJob}
+            candidateUid={firebaseUser?.uid}
+            onAssessmentEvaluated={handleAssessmentEvaluated}
+          />
+        );
+      case 14:
+        return (
+          <Screen14AssessmentResult
+            onNavigate={handleNavigate}
+            latestEvaluation={latestEvaluation}
+          />
+        );
+      case 15:
+        return (
+          <Screen15SkillVerificationSummary
+            onNavigate={handleNavigate}
+            skills={skills}
+          />
+        );
+      case 16:
+        return (
+          <Screen16CandidateConfidenceScore
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            confidenceBreakdown={confidenceBreakdown}
+            latestEvaluation={latestEvaluation}
+          />
+        );
+      case 17:
+        return (
+          <Screen17CompetiaPassport
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            skills={skills}
+            latestEvaluation={latestEvaluation}
+            passportRevoked={passportRevoked}
+            onToggleRevoke={handleTogglePassportRevoked}
+          />
+        );
+      case 18:
+        return (
+          <Screen18SkillHistory
+            onNavigate={handleNavigate}
+            skills={skills}
+            candidateProfile={candidateProfile}
+          />
+        );
+      case 19:
+        return (
+          <Screen19MyApplications
+            onNavigate={handleNavigate}
+            applications={applications}
+            onStartAssessment={(app) => {
+              const matchedJob = jobs.find((j) => j.id === app.jobId);
+              if (matchedJob) {
+                setSelectedJob(matchedJob);
+              }
+              setLatestApplication(app);
+              handleNavigate(12);
+            }}
+          />
+        );
+      case 20:
+        return (
+          <Screen20CompanyProfileSetup
+            onNavigate={handleNavigate}
+            onRoleChange={setActiveRole}
+            companyProfile={companyProfile}
+            onSaveCompanyProfile={handleSaveCompanyProfile}
+          />
+        );
+      case 21:
+        return (
+          <Screen21EmployerDashboard
+            onNavigate={handleNavigate}
+            jobs={employerOwnJobs}
+            applicants={applicants}
+            companyProfile={companyProfile}
+            onSelectCandidate={setSelectedCandidate}
+          />
+        );
+      case 22:
+        return (
+          <Screen22CreateJobVacancy
+            onNavigate={handleNavigate}
+            draftJob={draftJob}
+            setDraftJob={setDraftJob}
+          />
+        );
+      case 23:
+        return (
+          <Screen23JobRequirementsReview
+            onNavigate={handleNavigate}
+            draftJob={draftJob}
+            setDraftJob={setDraftJob}
+            onPublishJob={handlePublishJob}
+          />
+        );
+      case 24:
+        return (
+          <Screen24ApplicantsList
+            onNavigate={handleNavigate}
+            applicants={applicants}
+            onSelectCandidate={setSelectedCandidate}
+            onEmployerDecision={handleEmployerDecision}
+          />
+        );
+      case 25:
+        return (
+          <Screen25CandidateComparisonTable
+            onNavigate={handleNavigate}
+            applicants={applicants}
+            onSelectCandidate={setSelectedCandidate}
+          />
+        );
+      case 26:
+        return (
+          <Screen26CandidateEvidenceDetail
+            onNavigate={handleNavigate}
+            candidate={selectedCandidate}
+            onEmployerDecision={handleEmployerDecision}
+          />
+        );
+      case 27:
+        return (
+          <Screen27VerifyViaLinkQr
+            onNavigate={handleNavigate}
+            candidateProfile={candidateProfile}
+            skills={skills}
+            isAuthenticated={isAuthenticated}
+            activeRole={activeRole}
+          />
+        );
+      case 28:
+        return (
+          <Screen28SubscriptionBilling
+            onNavigate={handleNavigate}
+            companyProfile={companyProfile}
+            billingRecords={billingRecords}
+            onRecordBilling={handleRecordBilling}
+          />
+        );
+      case 29:
+        return (
+          <Screen29AdminDashboard
+            onNavigate={handleNavigate}
+            usersCount={platformUsers.length}
+            jobsCount={adminJobs.length}
+            applicationsCount={adminApplications.length}
+            pendingReviewsCount={pendingReviewsCount}
+            pendingCompanyCount={pendingCompanyCount}
+            rulesCount={assessmentRules.length}
+            totalRevenuePkr={totalPlatformRevenuePkr}
+            subscribedCompaniesCount={subscribedCompaniesCount}
+            adminApplications={adminApplications}
+            escalatedCases={escalatedCases}
+            platformUsers={platformUsers}
+          />
+        );
+      case 30:
+        return (
+          <Screen30UserManagement
+            onNavigate={handleNavigate}
+            platformUsers={platformUsers}
+            onToggleUserStatus={handleToggleUserStatusByAdmin}
+          />
+        );
+      case 31:
+        return (
+          <Screen31AssessmentRulesCategories
+            onNavigate={handleNavigate}
+            assessmentRules={assessmentRules}
+            onAddRule={handleAddRule}
+          />
+        );
+      case 32:
+        return (
+          <Screen32AiPerformanceMonitoring
+            onNavigate={handleNavigate}
+            escalatedCases={escalatedCases}
+            onResolveCase={handleResolveCase}
+          />
+        );
+      case 33:
+        return (
+          <Screen33AccessControl
+            onNavigate={handleNavigate}
+            platformUsers={platformUsers}
+            currentAdminUid={firebaseUser?.uid}
+            onUpdateUserRoleAndStatus={handleUpdateUserRoleAndStatusByAdmin}
+            onProvisionUserAccount={handleProvisionUserByAdmin}
+          />
+        );
+      case 34:
+        return (
+          <Screen34AdminRevenue
+            onNavigate={handleNavigate}
+            billingRecords={adminBillingRecords}
+            companies={adminCompanies}
+            platformUsers={platformUsers}
+          />
+        );
+      default:
+        return (
+          <Screen01SplashScreen
+            onNavigate={handleNavigate}
+            firebaseUser={firebaseUser}
+            otpVerified={otpVerified}
+            activeRole={activeRole}
+          />
+        );
+    }
+  };
+
+  if (!authInitialized) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-slate-700">
+        <div className="flex items-center gap-2.5 text-sm font-semibold">
+          <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+          <span>Initializing Competia AI...</span>
+        </div>
+      </div>
+    );
+  }
+
+  const isAccountSuspended =
+    isAuthenticated && !isAdminUser && accountStatus === 'Suspended';
+  const isUnapprovedEmployer =
+    isAuthenticated &&
+    activeRole === 'employer' &&
+    accountStatus !== 'Active' &&
+    !PUBLIC_SCREENS.includes(currentScreenId);
+
+  const isCandidateFlow =
+    isAuthenticated &&
+    activeRole === 'candidate' &&
+    !isAccountSuspended &&
+    ((currentScreenId >= 5 && currentScreenId <= 19) || currentScreenId === 27);
+  const isEmployerFlow =
+    isAuthenticated &&
+    activeRole === 'employer' &&
+    !isUnapprovedEmployer &&
+    !isAccountSuspended &&
+    currentScreenId >= 20 &&
+    currentScreenId <= 28;
+  const isAdminFlow =
+    isAuthenticated &&
+    activeRole === 'admin' &&
+    !isAccountSuspended &&
+    currentScreenId >= 29 &&
+    currentScreenId <= 34;
+  const showMobileBottomNav =
+    isAuthenticated && !isUnapprovedEmployer && !isAccountSuspended && currentScreenId >= 5;
+
+  const renderContentWithLayout = () => {
+    if (isAccountSuspended && !PUBLIC_SCREENS.includes(currentScreenId)) {
+      return (
+        <div className="flex flex-col flex-1 min-h-0">
+          <Header
+            currentScreenId={currentScreenId}
+            onNavigate={handleNavigate}
+            activeRole={activeRole}
+            onRoleChange={setActiveRole}
+            firebaseUser={firebaseUser}
+            isAuthenticated={isAuthenticated}
+            isAdminUser={isAdminUser}
+            onSignOut={handleSignOut}
+            notifications={notifications}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          />
+          <main className="@container flex-1 flex items-center justify-center px-4 py-8">
+            <div className="w-full max-w-md bg-white rounded-2xl border border-rose-200 shadow-lg p-6 sm:p-8 text-center space-y-4">
+              <div className="inline-flex w-12 h-12 rounded-xl bg-rose-50 border border-rose-200 items-center justify-center text-rose-600 mx-auto">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <h1 className="text-xl font-extrabold text-slate-900">Account Access Suspended</h1>
+              <p className="text-xs sm:text-sm text-slate-500">
+                Your account ({firebaseUser?.email || 'user'}) is currently suspended by a Competia AI administrator.
+              </p>
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg transition-colors"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </main>
+        </div>
+      );
+    }
+
+    if (isUnapprovedEmployer) {
+      return (
+        <div className="flex flex-col flex-1 min-h-0">
+          <Header
+            currentScreenId={currentScreenId}
+            onNavigate={handleNavigate}
+            activeRole={activeRole}
+            onRoleChange={setActiveRole}
+            firebaseUser={firebaseUser}
+            isAuthenticated={isAuthenticated}
+            isAdminUser={isAdminUser}
+            onSignOut={handleSignOut}
+            notifications={notifications}
+            onMarkNotificationRead={handleMarkNotificationRead}
+            onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          />
+          <main className="@container flex-1 flex flex-col w-full min-w-0">
+            <CompanyAccessGate
+              status={accountStatus === 'Suspended' ? 'Suspended' : 'Pending Review'}
+              userEmail={firebaseUser?.email}
+              companyProfile={companyProfile}
+              onSaveCompanyDetails={handleSaveCompanyProfile}
+              onSignOut={() => void handleSignOut()}
+            />
+          </main>
+        </div>
+      );
+    }
+
+    if (isCandidateFlow) {
+      return (
+        <CandidateDesktopLayout
+          currentScreenId={currentScreenId}
+          onNavigate={handleNavigate}
+          firebaseUser={firebaseUser}
+          onSignOut={handleSignOut}
+          candidateProfile={candidateProfile}
+          skills={skills}
+          applicationsCount={applications.length}
+          notifications={notifications}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        >
+          {renderActiveScreen()}
+        </CandidateDesktopLayout>
+      );
+    }
+
+    if (isEmployerFlow) {
+      return (
+        <EmployerDesktopLayout
+          currentScreenId={currentScreenId}
+          onNavigate={handleNavigate}
+          onRoleChange={setActiveRole}
+          firebaseUser={firebaseUser}
+          isAdminUser={isAdminUser}
+          onSignOut={handleSignOut}
+          applicantsCount={applicants.length}
+          companyProfile={companyProfile}
+          notifications={notifications}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        >
+          {renderActiveScreen()}
+        </EmployerDesktopLayout>
+      );
+    }
+
+    if (isAdminFlow) {
+      return (
+        <AdminDesktopLayout
+          currentScreenId={currentScreenId}
+          onNavigate={handleNavigate}
+          onRoleChange={setActiveRole}
+          firebaseUser={firebaseUser}
+          onSignOut={handleSignOut}
+          pendingReviewsCount={pendingReviewsCount}
+          pendingCompanyCount={pendingCompanyCount}
+          usersCount={platformUsers.length}
+          rulesCount={assessmentRules.length}
+          totalRevenuePkr={totalPlatformRevenuePkr}
+          notifications={notifications}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        >
+          {renderActiveScreen()}
+        </AdminDesktopLayout>
+      );
+    }
+
+    return (
+      <div className="flex flex-col flex-1 min-h-0">
+        <Header
+          currentScreenId={currentScreenId}
+          onNavigate={handleNavigate}
+          activeRole={activeRole}
+          onRoleChange={setActiveRole}
+          firebaseUser={firebaseUser}
+          isAuthenticated={isAuthenticated}
+          isAdminUser={isAdminUser}
+          onSignOut={handleSignOut}
+          notifications={notifications}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        />
+        <main className="@container flex-1 flex flex-col w-full min-w-0">
+          {renderActiveScreen()}
+        </main>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className={`min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans ${
+        showMobileBottomNav ? 'pb-16 md:pb-0' : ''
+      }`}
+    >
+      {renderContentWithLayout()}
+
+      {showMobileBottomNav && (
+        <div className="fixed bottom-0 left-0 right-0 z-40">
+          <CandidateBottomNav
+            currentScreenId={currentScreenId}
+            onNavigate={handleNavigate}
+            activeRole={activeRole}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
