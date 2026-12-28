@@ -457,6 +457,13 @@ export function formatFirebaseAuthError(err: unknown): string {
   if (raw.includes('auth/popup-closed-by-user')) {
     return 'Sign-in popup was closed before completing authentication.';
   }
+  if (raw.includes('auth/unauthorized-domain')) {
+    const currentHost =
+      typeof window !== 'undefined' && window.location?.hostname
+        ? window.location.hostname
+        : 'this domain';
+    return `This domain (${currentHost}) is not authorized for Firebase Authentication. Add "${currentHost}" in Firebase Console > Authentication > Settings > Authorized domains.`;
+  }
   if (raw.includes('client is offline') || raw.includes('unavailable')) {
     return 'Unable to reach Cloud Firestore from your browser (client offline). Please check your internet connection or disable any VPN/ad-blocker blocking firestore.googleapis.com, then try again.';
   }

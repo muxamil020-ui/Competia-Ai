@@ -303,6 +303,7 @@ export default function App() {
 
   // Real Firebase Auth, DB-Checked Role & Account Access Status
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
+  const [resolvedRoleUid, setResolvedRoleUid] = useState<string | null>(null);
   const [authInitialized, setAuthInitialized] = useState(false);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
   const [accountStatus, setAccountStatus] = useState<'Active' | 'Pending Review' | 'Suspended'>(
@@ -343,6 +344,7 @@ export default function App() {
   const isAuthenticated = Boolean(firebaseUser);
   const prevUidRef = useRef<string | null>(null);
   const authMutationInFlightRef = useRef(false);
+  const authEventSeqRef = useRef(0);
   const currentScreenIdRef = useRef<ScreenId>(currentScreenId);
   useEffect(() => {
     currentScreenIdRef.current = currentScreenId;
@@ -387,7 +389,8 @@ export default function App() {
   // Firebase Auth listener & strict DB role/access hydration
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
+      const seq = ++authEventSeqRef.current;
+
       if (!user) {
         prevUidRef.current = null;
         authReadyRef.current = {
@@ -398,31 +401,32 @@ export default function App() {
         setIsAdminUser(false);
         setActiveRole('candidate');
         setAccountStatus('Active');
+        setResolvedRoleUid(null);
+        setFirebaseUser(null);
         resetDomainState(null);
         setAuthInitialized(true);
         return;
       }
 
-      if (prevUidRef.current !== user.uid) {
-        prevUidRef.current = user.uid;
-        resetDomainState(user);
-      }
-
-      authReadyRef.current = {
-        hasUser: true,
-        isAdmin: authReadyRef.current.isAdmin,
-        role: authReadyRef.current.role,
-      };
-
+      // When a sign-in / registration handler is actively running, let it resolve
+      // the authoritative role and commit user + role + destination screen atomically
+      // so the UI never flashes the default candidate portal first.
       if (authMutationInFlightRef.current) {
-        setAuthInitialized(true);
         return;
       }
 
       try {
         const access = await resolveUserAccessFromFirestore(user);
+        if (seq !== authEventSeqRef.current || authMutationInFlightRef.current) {
+          return;
+        }
         const effectiveRole: 'candidate' | 'employer' | 'admin' = access.role;
         const adminCapable = effectiveRole === 'admin';
+
+        if (prevUidRef.current !== user.uid) {
+          prevUidRef.current = user.uid;
+          resetDomainState(user);
+        }
 
         authReadyRef.current = {
           hasUser: true,
@@ -432,9 +436,13 @@ export default function App() {
         setIsAdminUser(adminCapable);
         setAccountStatus(access.status);
         setActiveRole(effectiveRole);
+        setResolvedRoleUid(user.uid);
+        setFirebaseUser(user);
+        setAuthInitialized(true);
 
         if (effectiveRole === 'candidate') {
           const remoteWorkspace = await loadCandidateWorkspaceFromFirestore(user);
+          if (seq !== authEventSeqRef.current) return;
           if (remoteWorkspace?.profile) {
             const base = createEmptyCandidateProfile(user);
             setCandidateProfile({
@@ -450,10 +458,9 @@ export default function App() {
           }
           setSkills(remoteWorkspace?.skills || []);
           setConfidenceBreakdown(remoteWorkspace?.breakdown || createEmptyBreakdown());
-        }
-
-        if (effectiveRole === 'employer') {
+        } else if (effectiveRole === 'employer') {
           const remoteCompany = await loadCompanyProfileFromFirestore(user);
+          if (seq !== authEventSeqRef.current) return;
           if (remoteCompany) {
             setCompanyProfile(remoteCompany);
             setDraftJob((prev) => ({ ...prev, company: remoteCompany.companyName }));
@@ -462,8 +469,11 @@ export default function App() {
           }
         }
       } catch {
-        // Keep fresh empty user defaults if first login profile hasn't been created yet
-      } finally {
+        if (seq !== authEventSeqRef.current || authMutationInFlightRef.current) {
+          return;
+        }
+        setResolvedRoleUid(user.uid);
+        setFirebaseUser(user);
         setAuthInitialized(true);
       }
     });
@@ -474,6 +484,7 @@ export default function App() {
   // Route Guard: protect authenticated & strictly role-isolated portals
   useEffect(() => {
     if (!authInitialized) return;
+    if (firebaseUser && resolvedRoleUid !== firebaseUser.uid) return;
     if (!isAuthenticated && !PUBLIC_SCREENS.includes(currentScreenId)) {
       setCurrentScreenId(2);
       return;
@@ -511,7 +522,7 @@ export default function App() {
         return;
       }
     }
-  }, [authInitialized, isAuthenticated, currentScreenId, activeRole]);
+  }, [authInitialized, isAuthenticated, firebaseUser, resolvedRoleUid, currentScreenId, activeRole]);
 
   // Real-time Firestore onSnapshot listeners strictly scoped to the user's DB role
   useEffect(() => {
@@ -679,15 +690,27 @@ export default function App() {
     try {
       const res = await signInWithGoogleAccount(role);
       const adminCapable = res.resolvedRole === 'admin';
+      if (prevUidRef.current !== res.user.uid) {
+        prevUidRef.current = res.user.uid;
+        resetDomainState(res.user);
+      }
       authReadyRef.current = {
         hasUser: true,
         isAdmin: adminCapable,
         role: res.resolvedRole,
       };
-      setFirebaseUser(res.user);
-      setActiveRole(res.resolvedRole);
-      setIsAdminUser(adminCapable);
+      const targetScreen: ScreenId = adminCapable
+        ? 29
+        : res.resolvedRole === 'employer'
+        ? 21
+        : 8;
       setAccountStatus(res.accountStatus);
+      setIsAdminUser(adminCapable);
+      setActiveRole(res.resolvedRole);
+      setResolvedRoleUid(res.user.uid);
+      setFirebaseUser(res.user);
+      setCurrentScreenId(targetScreen);
+      setAuthInitialized(true);
       return res;
     } finally {
       authMutationInFlightRef.current = false;
@@ -699,15 +722,27 @@ export default function App() {
     try {
       const res = await signInWithEmailPasswordAccount(email, password);
       const adminCapable = res.resolvedRole === 'admin';
+      if (prevUidRef.current !== res.user.uid) {
+        prevUidRef.current = res.user.uid;
+        resetDomainState(res.user);
+      }
       authReadyRef.current = {
         hasUser: true,
         isAdmin: adminCapable,
         role: res.resolvedRole,
       };
-      setFirebaseUser(res.user);
-      setActiveRole(res.resolvedRole);
-      setIsAdminUser(adminCapable);
+      const targetScreen: ScreenId = adminCapable
+        ? 29
+        : res.resolvedRole === 'employer'
+        ? 21
+        : 8;
       setAccountStatus(res.accountStatus);
+      setIsAdminUser(adminCapable);
+      setActiveRole(res.resolvedRole);
+      setResolvedRoleUid(res.user.uid);
+      setFirebaseUser(res.user);
+      setCurrentScreenId(targetScreen);
+      setAuthInitialized(true);
       return res;
     } finally {
       authMutationInFlightRef.current = false;
@@ -724,15 +759,21 @@ export default function App() {
     authMutationInFlightRef.current = true;
     try {
       const user = await registerWithEmailPasswordAccount(payload);
+      if (prevUidRef.current !== user.uid) {
+        prevUidRef.current = user.uid;
+        resetDomainState(user);
+      }
       authReadyRef.current = {
         hasUser: true,
         isAdmin: false,
         role: payload.role,
       };
-      setFirebaseUser(user);
-      setActiveRole(payload.role);
-      setIsAdminUser(false);
       setAccountStatus(payload.role === 'employer' ? 'Pending Review' : 'Active');
+      setIsAdminUser(false);
+      setActiveRole(payload.role);
+      setResolvedRoleUid(user.uid);
+      setFirebaseUser(user);
+      setAuthInitialized(true);
       return user;
     } finally {
       authMutationInFlightRef.current = false;
@@ -759,10 +800,12 @@ export default function App() {
       isAdmin: adminCapable,
       role: effectiveRole,
     };
-    setFirebaseUser(user);
     setAccountStatus(resolvedAccess.status);
     setActiveRole(effectiveRole);
     setIsAdminUser(adminCapable);
+    setResolvedRoleUid(user.uid);
+    setFirebaseUser(user);
+    setAuthInitialized(true);
 
     let nextScreen: ScreenId = adminCapable ? 29 : effectiveRole === 'employer' ? 21 : 8;
     if (targetScreen) {
@@ -817,6 +860,7 @@ export default function App() {
     setIsAdminUser(false);
     setActiveRole('candidate');
     setAccountStatus('Active');
+    setResolvedRoleUid(null);
     resetDomainState(null);
     await signOutAccount();
     setFirebaseUser(null);
@@ -1704,7 +1748,7 @@ export default function App() {
     }
   };
 
-  if (!authInitialized) {
+  if (!authInitialized || (firebaseUser && resolvedRoleUid !== firebaseUser.uid)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F8FAFC] text-slate-700">
         <div className="flex items-center gap-2.5 text-sm font-semibold">
