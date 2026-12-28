@@ -51,6 +51,10 @@ import {
   BillingRecordItem,
   PlatformUserRecord,
   ScreenId,
+  GeneratedAssessment,
+  AssessmentSubmissionRecord,
+  AssessmentEvaluationRecord,
+  AssessmentViolationState,
 } from '../types';
 
 export const ADMIN_BOOTSTRAP_EMAIL = 'muxamil020@gmail.com';
@@ -215,12 +219,10 @@ export function computeWeightedConfidenceScore(breakdown: ConfidenceBreakdown): 
 export interface OtpDispatchResponse {
   challengeId: string;
   maskedTarget: string;
-  deliveryChannel: 'resend' | 'smtp' | 'preview_relay';
+  deliveryChannel: 'resend' | 'smtp';
   emailSent: boolean;
   expiresInSeconds: number;
   cooldownSeconds: number;
-  relayCode?: string;
-  deliveryNote?: string;
 }
 
 export async function sendOtpChallenge(payload: {
@@ -286,7 +288,8 @@ export async function startAssessmentSession(
 export async function autosaveAssessmentDraft(
   attemptId: string,
   code: string,
-  clientRevision: number
+  clientRevision: number,
+  responses?: Record<string, string>
 ): Promise<{
   saved: boolean;
   revision: number;
@@ -296,13 +299,140 @@ export async function autosaveAssessmentDraft(
   const res = await fetch(`/api/assessments/${encodeURIComponent(attemptId)}/autosave`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, clientRevision }),
+    body: JSON.stringify({ code, responses, clientRevision }),
   });
   const data = await res.json();
   if (!res.ok) {
     throw new Error(data.error || 'Autosave failed.');
   }
   return data;
+}
+
+// ---- Authenticated Dynamic Multi-Industry AI Assessment API Helpers ----
+
+async function getBearerAuthHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in to access personalized assessments.');
+  }
+  const token = await user.getIdToken();
+  return {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${token}`,
+  };
+}
+
+export async function generateDynamicAssessment(jobId: string): Promise<{
+  assessment: GeneratedAssessment;
+  reused: boolean;
+  signatureVerified?: boolean;
+}> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch('/api/assessments/generate', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ jobId }),
+  });
+  const data = await res.json().catch(() => ({} as { error?: string }));
+  if (!res.ok) {
+    throw new Error(
+      data.error ||
+        'Our AI assessment service is temporarily busy right now. Please wait a moment and try again.'
+    );
+  }
+  return data;
+}
+
+export async function fetchAssessmentByJob(jobId: string): Promise<GeneratedAssessment | null> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch(`/api/assessments/by-job/${encodeURIComponent(jobId)}`, {
+    method: 'GET',
+    headers,
+  });
+  if (res.status === 404) return null;
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to load existing assessment.');
+  }
+  return data.assessment as GeneratedAssessment;
+}
+
+export async function evaluateDynamicAssessment(
+  assessmentId: string,
+  payload: {
+    submissionId?: string;
+    responses: { taskId: string; responseText: string }[];
+  }
+): Promise<{
+  evaluation: AssessmentEvaluationRecord;
+  submissionId: string;
+  reused: boolean;
+  signatureVerified?: boolean;
+  employerNotified?: boolean;
+}> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch(`/api/assessments/${encodeURIComponent(assessmentId)}/evaluate`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => ({} as { error?: string }));
+  if (!res.ok) {
+    throw new Error(
+      data.error ||
+        'Our AI evaluator is temporarily busy right now. Your answers are safely saved—please wait a moment and try again.'
+    );
+  }
+  return data;
+}
+
+export async function fetchAssessmentResult(assessmentId: string): Promise<{
+  assessment: GeneratedAssessment;
+  submission: AssessmentSubmissionRecord | null;
+  evaluation: AssessmentEvaluationRecord | null;
+  violations?: AssessmentViolationState | null;
+  signatureVerified: boolean;
+}> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch(`/api/assessments/${encodeURIComponent(assessmentId)}/result`, {
+    method: 'GET',
+    headers,
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    throw new Error(data.error || 'Unable to fetch assessment evidence.');
+  }
+  return data;
+}
+
+export async function fetchAssessmentViolation(
+  assessmentId: string
+): Promise<AssessmentViolationState | null> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch(`/api/assessments/${encodeURIComponent(assessmentId)}/violation`, {
+    method: 'GET',
+    headers,
+  });
+  if (!res.ok) return null;
+  const data = (await res.json().catch(() => ({}))) as { violation?: AssessmentViolationState | null };
+  return data.violation || null;
+}
+
+export async function reportAssessmentViolation(
+  assessmentId: string,
+  reason: string
+): Promise<{ violation: AssessmentViolationState; employerNotified: boolean } | null> {
+  const headers = await getBearerAuthHeaders();
+  const res = await fetch(`/api/assessments/${encodeURIComponent(assessmentId)}/violation`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) return null;
+  return (await res.json().catch(() => null)) as {
+    violation: AssessmentViolationState;
+    employerNotified: boolean;
+  } | null;
 }
 
 // ---- Firebase Authentication Helpers (Real Email/Password + Google OAuth) ----
@@ -1266,6 +1396,9 @@ export async function saveCandidateWorkspaceToFirestore(
         category: s.category,
         status: s.status,
         confidence: s.confidence,
+        ...(s.proficiency ? { proficiency: s.proficiency } : {}),
+        ...(s.experienceDuration ? { experienceDuration: s.experienceDuration.slice(0, 60) } : {}),
+        ...(s.description ? { description: s.description.slice(0, 240) } : {}),
         score: s.score ?? null,
         evidenceSource: s.evidenceSource ?? '',
         extractionConfidence: s.extractionConfidence ?? 85,
@@ -1459,6 +1592,7 @@ export async function saveJobToFirestore(user: FirebaseUser, job: JobListing): P
       type: job.type.slice(0, 64),
       salaryRange: job.salaryRange.slice(0, 120),
       department: job.department.slice(0, 120),
+      ...(job.industry ? { industry: job.industry.slice(0, 120) } : {}),
       description: job.description.slice(0, 4000),
       requiredSkills: job.requiredSkills.slice(0, 20).map((s) => ({
         name: s.name,
@@ -1494,6 +1628,7 @@ export async function fetchJobsFromFirestore(): Promise<JobListing[]> {
         type: d.type || 'Full-time',
         salaryRange: d.salaryRange || 'Market Competitive',
         department: d.department || 'Engineering',
+        ...(d.industry ? { industry: d.industry } : {}),
         description: d.description,
         requiredSkills: d.requiredSkills || [],
         responsibilities: d.responsibilities || [],
@@ -1521,6 +1656,12 @@ export async function saveApplicationToFirestore(
     if (isExistingUpdate) {
       await updateDoc(appRef, {
         status: appRecord.status,
+        ...(appRecord.assessmentId ? { assessmentId: appRecord.assessmentId.slice(0, 128) } : {}),
+        ...(appRecord.submissionId ? { submissionId: appRecord.submissionId.slice(0, 128) } : {}),
+        ...(appRecord.evaluationId ? { evaluationId: appRecord.evaluationId.slice(0, 128) } : {}),
+        ...(appRecord.evaluationSource
+          ? { evaluationSource: appRecord.evaluationSource.slice(0, 64) }
+          : {}),
         ...(typeof appRecord.assessmentScore === 'number'
           ? { assessmentScore: appRecord.assessmentScore }
           : {}),
@@ -1551,6 +1692,12 @@ export async function saveApplicationToFirestore(
       candidateName: (appRecord.candidateName || user.displayName || 'Candidate').slice(0, 120),
       appliedDate: appRecord.appliedDate.slice(0, 64),
       status: appRecord.status,
+      ...(appRecord.assessmentId ? { assessmentId: appRecord.assessmentId.slice(0, 128) } : {}),
+      ...(appRecord.submissionId ? { submissionId: appRecord.submissionId.slice(0, 128) } : {}),
+      ...(appRecord.evaluationId ? { evaluationId: appRecord.evaluationId.slice(0, 128) } : {}),
+      ...(appRecord.evaluationSource
+        ? { evaluationSource: appRecord.evaluationSource.slice(0, 64) }
+        : {}),
       ...(typeof appRecord.assessmentScore === 'number'
         ? { assessmentScore: appRecord.assessmentScore }
         : {}),
@@ -1641,7 +1788,7 @@ export async function markNotificationReadToFirestore(id: string): Promise<void>
 export async function recordBillingTransactionToFirestore(
   user: FirebaseUser,
   record: Omit<BillingRecordItem, 'id' | 'ownerId' | 'createdAtLabel'>
-): Promise<void> {
+): Promise<string> {
   const id = `bill-${Date.now()}`;
   const path = `billingRecords/${id}`;
   try {
@@ -1657,6 +1804,7 @@ export async function recordBillingTransactionToFirestore(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }

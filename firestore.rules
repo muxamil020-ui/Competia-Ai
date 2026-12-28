@@ -176,7 +176,7 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'title', 'company', 'location', 'description', 'assessmentDurationMinutes', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'title', 'company', 'location', 'type', 'salaryRange',
-          'department', 'description', 'requiredSkills', 'responsibilities',
+          'department', 'industry', 'description', 'requiredSkills', 'responsibilities',
           'qualifications', 'assessmentDurationMinutes', 'applicantsCount', 'postedDate',
           'status', 'createdAt', 'updatedAt'
         ])
@@ -188,6 +188,7 @@ service cloud.firestore {
         && (!('type' in data) || (data.type is string && data.type.size() <= 64))
         && (!('salaryRange' in data) || (data.salaryRange is string && data.salaryRange.size() <= 120))
         && (!('department' in data) || (data.department is string && data.department.size() <= 120))
+        && (!('industry' in data) || (data.industry is string && data.industry.size() <= 120))
         && data.description is string && data.description.size() <= 4000
         && (!('requiredSkills' in data) || (data.requiredSkills is list && data.requiredSkills.size() <= 20 && (data.requiredSkills.size() == 0 || data.requiredSkills[0] is map)))
         && (!('responsibilities' in data) || (data.responsibilities is list && data.responsibilities.size() <= 20 && (data.responsibilities.size() == 0 || data.responsibilities[0] is string)))
@@ -204,7 +205,8 @@ service cloud.firestore {
       return data.keys().hasAll(['ownerId', 'jobId', 'jobTitle', 'company', 'candidateName', 'status', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'employerOwnerId', 'jobId', 'jobTitle', 'company', 'candidateName', 'appliedDate',
-          'status', 'assessmentScore', 'confidenceScore', 'submittedCode',
+          'status', 'assessmentId', 'submissionId', 'evaluationId', 'evaluationSource',
+          'assessmentScore', 'confidenceScore', 'submittedCode',
           'evaluationSummary', 'breakdown', 'verifiedSkillsSnapshot', 'interviewDetails',
           'createdAt', 'updatedAt'
         ])
@@ -220,6 +222,10 @@ service cloud.firestore {
           'Under HR Review', 'Shortlisted', 'Interview Scheduled',
           'Hired', 'Rejected', 'Withdrawn', 'Closed'
         ]
+        && (!('assessmentId' in data) || (data.assessmentId is string && data.assessmentId.size() <= 128))
+        && (!('submissionId' in data) || (data.submissionId is string && data.submissionId.size() <= 128))
+        && (!('evaluationId' in data) || (data.evaluationId is string && data.evaluationId.size() <= 128))
+        && (!('evaluationSource' in data) || (data.evaluationSource is string && data.evaluationSource.size() <= 64))
         && (!('assessmentScore' in data) || (data.assessmentScore is number && data.assessmentScore >= 0 && data.assessmentScore <= 100))
         && (!('confidenceScore' in data) || (data.confidenceScore is number && data.confidenceScore >= 0 && data.confidenceScore <= 100))
         && (!('submittedCode' in data) || (data.submittedCode is string && data.submittedCode.size() <= 12000))
@@ -227,6 +233,140 @@ service cloud.firestore {
         && (!('breakdown' in data) || data.breakdown is map)
         && (!('verifiedSkillsSnapshot' in data) || (data.verifiedSkillsSnapshot is list && data.verifiedSkillsSnapshot.size() <= 20 && (data.verifiedSkillsSnapshot.size() == 0 || data.verifiedSkillsSnapshot[0] is map)))
         && (!('interviewDetails' in data) || (data.interviewDetails is string && data.interviewDetails.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDynamicAssessment(data) {
+      return data.keys().hasAll([
+          'id', 'candidateId', 'jobId', 'jobTitle', 'company', 'title', 'industry',
+          'difficulty', 'estimatedDurationMinutes', 'instructions', 'realWorldScenario',
+          'requiredCompetencies', 'competencyWeights', 'expectedDeliverables',
+          'submissionRequirements', 'tasks', 'status', 'model', 'createdAtIso',
+          'expiresAtIso', 'integritySignature', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'candidateId', 'employerOwnerId', 'jobId', 'jobTitle', 'company', 'title', 'industry',
+          'difficulty', 'estimatedDurationMinutes', 'instructions', 'realWorldScenario',
+          'requiredCompetencies', 'competencyWeights', 'expectedDeliverables',
+          'submissionRequirements', 'tasks', 'status', 'model', 'createdAtIso',
+          'expiresAtIso', 'integritySignature', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.candidateId)
+        && data.candidateId == request.auth.uid
+        && (!('employerOwnerId' in data) || (data.employerOwnerId is string && data.employerOwnerId.size() <= 128))
+        && isValidId(data.jobId)
+        && data.jobTitle is string && data.jobTitle.size() <= 160
+        && data.company is string && data.company.size() <= 160
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 120
+        && data.difficulty in ['Beginner', 'Intermediate', 'Advanced', 'Expert']
+        && data.estimatedDurationMinutes is number && data.estimatedDurationMinutes >= 5 && data.estimatedDurationMinutes <= 180
+        && data.instructions is string && data.instructions.size() <= 1500
+        && data.realWorldScenario is string && data.realWorldScenario.size() <= 2000
+        && data.requiredCompetencies is list && data.requiredCompetencies.size() <= 12 && (data.requiredCompetencies.size() == 0 || data.requiredCompetencies[0] is string)
+        && data.competencyWeights is list && data.competencyWeights.size() <= 10 && (data.competencyWeights.size() == 0 || data.competencyWeights[0] is map)
+        && data.expectedDeliverables is list && data.expectedDeliverables.size() <= 12 && (data.expectedDeliverables.size() == 0 || data.expectedDeliverables[0] is string)
+        && data.submissionRequirements is list && data.submissionRequirements.size() <= 10 && (data.submissionRequirements.size() == 0 || data.submissionRequirements[0] is string)
+        && data.tasks is list && data.tasks.size() >= 1 && data.tasks.size() <= 6 && data.tasks[0] is map
+        && data.status in ['generated', 'in_progress', 'submitted', 'evaluated']
+        && data.model is string && data.model.size() <= 64
+        && data.createdAtIso is string && data.createdAtIso.size() <= 64
+        && data.expiresAtIso is string && data.expiresAtIso.size() <= 64
+        && data.integritySignature is string && data.integritySignature.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessmentSecret(data) {
+      return data.keys().hasAll(['assessmentId', 'candidateId', 'rubricEnvelope', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['assessmentId', 'candidateId', 'employerOwnerId', 'rubricEnvelope', 'createdAt', 'updatedAt'])
+        && isValidId(data.assessmentId)
+        && isValidId(data.candidateId)
+        && data.candidateId == request.auth.uid
+        && (!('employerOwnerId' in data) || (data.employerOwnerId is string && data.employerOwnerId.size() <= 128))
+        && data.rubricEnvelope is string && data.rubricEnvelope.size() >= 16 && data.rubricEnvelope.size() <= 16000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessmentSubmission(data) {
+      return data.keys().hasAll(['id', 'assessmentId', 'candidateId', 'jobId', 'responses', 'submittedAtIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'assessmentId', 'candidateId', 'employerOwnerId', 'jobId', 'responses', 'submittedAtIso', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.assessmentId)
+        && isValidId(data.candidateId)
+        && data.candidateId == request.auth.uid
+        && (!('employerOwnerId' in data) || (data.employerOwnerId is string && data.employerOwnerId.size() <= 128))
+        && isValidId(data.jobId)
+        && data.responses is list && data.responses.size() >= 1 && data.responses.size() <= 6 && data.responses[0] is map
+        && data.submittedAtIso is string && data.submittedAtIso.size() <= 64
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessmentEvaluation(data) {
+      return data.keys().hasAll([
+          'id', 'assessmentId', 'submissionId', 'candidateId', 'jobId',
+          'overallScore', 'passed', 'competencyScores', 'dimensions',
+          'strengths', 'weaknesses', 'recommendations', 'evaluationSummary',
+          'evaluationSource', 'model', 'executionStatus', 'executionResults',
+          'evaluatedAtIso', 'integritySignature', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'assessmentId', 'submissionId', 'candidateId', 'employerOwnerId', 'jobId',
+          'overallScore', 'passed', 'competencyScores', 'dimensions',
+          'strengths', 'weaknesses', 'recommendations', 'evaluationSummary',
+          'evaluationSource', 'model', 'executionStatus', 'executionResults',
+          'evaluatedAtIso', 'integritySignature', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.assessmentId)
+        && isValidId(data.submissionId)
+        && isValidId(data.candidateId)
+        && data.candidateId == request.auth.uid
+        && (!('employerOwnerId' in data) || (data.employerOwnerId is string && data.employerOwnerId.size() <= 128))
+        && isValidId(data.jobId)
+        && data.overallScore is number && data.overallScore >= 0 && data.overallScore <= 100
+        && data.passed is bool
+        && data.competencyScores is list && data.competencyScores.size() >= 1 && data.competencyScores.size() <= 12 && data.competencyScores[0] is map
+        && data.dimensions is map
+        && data.strengths is list && data.strengths.size() <= 10
+        && data.weaknesses is list && data.weaknesses.size() <= 10
+        && data.recommendations is list && data.recommendations.size() <= 10
+        && data.evaluationSummary is string && data.evaluationSummary.size() <= 2000
+        && data.evaluationSource == 'gemini'
+        && data.model is string && data.model.size() <= 64
+        && data.executionStatus in ['not_applicable', 'sandbox_not_configured', 'executed', 'execution_failed']
+        && data.executionResults is list && data.executionResults.size() <= 6
+        && data.evaluatedAtIso is string && data.evaluatedAtIso.size() <= 64
+        && data.integritySignature is string && data.integritySignature.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAssessmentViolation(data) {
+      return data.keys().hasAll([
+          'assessmentId', 'candidateId', 'jobId', 'violationCount',
+          'lockedUntilMs', 'permanentlyLocked', 'events', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'assessmentId', 'candidateId', 'employerOwnerId', 'jobId', 'jobTitle',
+          'candidateName', 'violationCount', 'lockedUntilMs', 'permanentlyLocked',
+          'events', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.assessmentId)
+        && isValidId(data.candidateId)
+        && data.candidateId == request.auth.uid
+        && (!('employerOwnerId' in data) || (data.employerOwnerId is string && data.employerOwnerId.size() <= 128))
+        && isValidId(data.jobId)
+        && (!('jobTitle' in data) || (data.jobTitle is string && data.jobTitle.size() <= 160))
+        && (!('candidateName' in data) || (data.candidateName is string && data.candidateName.size() <= 120))
+        && data.violationCount is number && data.violationCount >= 1 && data.violationCount <= 20
+        && data.lockedUntilMs is number && data.lockedUntilMs >= 0
+        && data.permanentlyLocked is bool
+        && data.events is list && data.events.size() >= 1 && data.events.size() <= 20 && data.events[0] is map
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -477,7 +617,7 @@ service cloud.firestore {
             && existing().ownerId == request.auth.uid
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'company', 'location', 'type', 'salaryRange',
-              'department', 'description', 'requiredSkills', 'responsibilities',
+              'department', 'industry', 'description', 'requiredSkills', 'responsibilities',
               'qualifications', 'assessmentDurationMinutes', 'applicantsCount', 'status', 'updatedAt'
             ])
           )
@@ -516,7 +656,8 @@ service cloud.firestore {
             existing().status != 'Closed' &&
             existing().ownerId == request.auth.uid &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'assessmentScore', 'confidenceScore',
+              'status', 'assessmentId', 'submissionId', 'evaluationId', 'evaluationSource',
+              'assessmentScore', 'confidenceScore',
               'submittedCode', 'evaluationSummary', 'breakdown', 'verifiedSkillsSnapshot', 'updatedAt'
             ])
           ) ||
@@ -528,6 +669,121 @@ service cloud.firestore {
             ])
           )
         );
+    }
+
+    // Dynamic Personalized Assessments (Candidate Owner + Job Employer Owner + Admin)
+    match /assessments/{assessmentId} {
+      allow get: if isValidId(assessmentId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid)
+      );
+      allow create: if isValidId(assessmentId)
+        && isSignedIn()
+        && isValidDynamicAssessment(incoming())
+        && incoming().id == assessmentId
+        && incoming().status == 'generated'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(assessmentId)
+        && isSignedIn()
+        && isValidDynamicAssessment(incoming())
+        && incoming().id == existing().id
+        && incoming().candidateId == existing().candidateId
+        && incoming().jobId == existing().jobId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().status != 'evaluated' &&
+            existing().candidateId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+    }
+
+    // Encrypted Confidential Assessment Rubric Envelopes (No List Access)
+    match /assessmentSecrets/{assessmentId} {
+      allow get: if isValidId(assessmentId) && (
+        isAdmin() || (isSignedIn() && existing().candidateId == request.auth.uid)
+      );
+      allow create: if isValidId(assessmentId)
+        && isSignedIn()
+        && isValidAssessmentSecret(incoming())
+        && incoming().assessmentId == assessmentId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    // Immutable Candidate Assessment Submissions (Candidate Owner + Job Employer Owner + Admin)
+    match /assessmentSubmissions/{submissionId} {
+      allow get: if isValidId(submissionId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid)
+      );
+      allow create: if isValidId(submissionId)
+        && isSignedIn()
+        && isValidAssessmentSubmission(incoming())
+        && incoming().id == submissionId
+        && exists(/databases/$(database)/documents/assessments/$(incoming().assessmentId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    // Signed Gemini Assessment Evaluations (Candidate Owner + Job Employer Owner + Admin)
+    match /assessmentEvaluations/{evaluationId} {
+      allow get: if isValidId(evaluationId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid)
+      );
+      allow create: if isValidId(evaluationId)
+        && isSignedIn()
+        && isValidAssessmentEvaluation(incoming())
+        && incoming().id == evaluationId
+        && exists(/databases/$(database)/documents/assessments/$(incoming().assessmentId))
+        && exists(/databases/$(database)/documents/assessmentSubmissions/$(incoming().submissionId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    // Persistent Assessment Integrity Violations (Monotonic: Strikes Never Decrease, Permanent Lock Never Clears)
+    match /assessmentViolations/{assessmentId} {
+      allow get: if isValidId(assessmentId) && (
+        isAdmin() ||
+        (isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid))
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (existing().candidateId == request.auth.uid || existing().employerOwnerId == request.auth.uid)
+      );
+      allow create: if isValidId(assessmentId)
+        && isSignedIn()
+        && isValidAssessmentViolation(incoming())
+        && incoming().assessmentId == assessmentId
+        && exists(/databases/$(database)/documents/assessments/$(assessmentId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(assessmentId)
+        && isSignedIn()
+        && isValidAssessmentViolation(incoming())
+        && incoming().assessmentId == existing().assessmentId
+        && incoming().candidateId == existing().candidateId
+        && incoming().jobId == existing().jobId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().violationCount >= existing().violationCount
+        && (existing().permanentlyLocked == false || incoming().permanentlyLocked == true)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'violationCount', 'lockedUntilMs', 'permanentlyLocked', 'events', 'updatedAt'
+        ]);
     }
 
     // Admin Assessment Rules & Question Bank

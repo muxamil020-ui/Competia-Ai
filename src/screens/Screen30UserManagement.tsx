@@ -166,9 +166,9 @@ export const Screen30UserManagement: React.FC<ScreenProps> = ({
                     <span className="text-slate-700">{user.joinedLabel || 'Recent'}</span>
                   </div>
                   <div>
-                    <span className="text-slate-400 block text-[10px]">2FA OTP:</span>
-                    <span className={`font-semibold ${user.otpVerified ? 'text-emerald-600' : 'text-amber-600'}`}>
-                      {user.otpVerified ? 'Verified' : 'Pending'}
+                    <span className="text-slate-400 block text-[10px]">Auth:</span>
+                    <span className="font-semibold text-emerald-600">
+                      Firebase
                     </span>
                   </div>
                 </div>
@@ -198,7 +198,7 @@ export const Screen30UserManagement: React.FC<ScreenProps> = ({
                     <th className="py-3 px-4">Role</th>
                     <th className="py-3 px-4">Account Status</th>
                     <th className="py-3 px-4">Joined</th>
-                    <th className="py-3 px-4">OTP 2FA</th>
+                    <th className="py-3 px-4">Auth</th>
                     <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -229,9 +229,9 @@ export const Screen30UserManagement: React.FC<ScreenProps> = ({
                       </td>
                       <td className="py-3.5 px-4 text-slate-500">{user.joinedLabel || 'Recent'}</td>
                       <td className="py-3.5 px-4">
-                        <span className={`font-semibold inline-flex items-center gap-1 ${user.otpVerified ? 'text-emerald-600' : 'text-amber-600'}`}>
+                        <span className="font-semibold inline-flex items-center gap-1 text-emerald-600">
                           <ShieldCheck className="w-3.5 h-3.5" />
-                          {user.otpVerified ? 'Verified' : 'Pending'}
+                          Firebase
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">

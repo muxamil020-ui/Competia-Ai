@@ -8,12 +8,39 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, Type } from '@google/genai';
+import {
+  type AuthedRequest,
+  requireFirebaseAuth,
+  checkRateLimit,
+  isValidFirestoreId,
+  firestoreGetDoc,
+  firestoreCreateDocWithServerTime,
+  firestorePatchDocWithServerTime,
+  firestoreQueryCollection,
+  isCallerAdmin,
+  loadAuthoritativeCandidate,
+  loadAuthoritativeJob,
+  generateDynamicAssessmentWithGemini,
+  evaluateAssessmentWithGemini,
+  executeCodeInSandbox,
+  encryptSecretEnvelope,
+  decryptSecretEnvelope,
+  buildAssessmentCanonical,
+  buildEvaluationCanonical,
+  verifyRecordSignature,
+  inFlightGenerations,
+  type GeneratedAssessmentBundle,
+  type CodeExecutionResult,
+  AllGeminiModelsFailedError,
+  getPrimaryGeminiModel,
+  getGeminiFallbackModels,
+  runGeminiWithFallback,
+} from './server/assessmentEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
-const MODEL_NAME = 'gemini-4-hydrogen';
 
 function resolveOrGenerateSigningSecret(): string {
   const configured = (process.env.OTP_SIGNING_SECRET || '').trim();
@@ -67,6 +94,7 @@ interface AssessmentSessionRecord {
   expiresAt: number;
   revision: number;
   draftCode: string;
+  draftResponses: Record<string, string>;
   status: 'in_progress' | 'submitted' | 'expired';
 }
 
@@ -134,62 +162,118 @@ async function dispatchOtpEmail(
     </div>
   `;
 
+  const text = [
+    `COMPETIA AI — ${purposeLabel}`,
+    '',
+    `Hello ${fullName || 'there'},`,
+    '',
+    `Your 6-digit single-use verification code is: ${code}`,
+    'This code expires in 10 minutes. Never share it with anyone.',
+    '',
+    'If you did not request this verification, you can safely ignore this email.',
+  ].join('\n');
+
   const isConsumerWebmail = (addr: string) =>
     /@(gmail|yahoo|outlook|hotmail|live|icloud)\.com\b/i.test(addr);
 
-  let fallbackReason: string | undefined;
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const configuredResendFrom = (
+    process.env.RESEND_FROM ||
+    process.env.SMTP_FROM ||
+    ''
+  ).trim();
+  const hasVerifiedResendSender = Boolean(
+    configuredResendFrom && !isConsumerWebmail(configuredResendFrom)
+  );
+  const resendFrom = hasVerifiedResendSender
+    ? configuredResendFrom.includes('<')
+      ? configuredResendFrom
+      : `Competia AI <${configuredResendFrom}>`
+    : 'Competia AI <onboarding@resend.dev>';
 
-  if (process.env.RESEND_API_KEY) {
+  const smtpUser = (
+    process.env.SMTP_USER ||
+    process.env.GMAIL_USER ||
+    process.env.EMAIL_USER ||
+    ''
+  ).trim();
+  const smtpPassRaw = (
+    process.env.SMTP_PASS ||
+    process.env.SMTP_PASSWORD ||
+    process.env.GMAIL_APP_PASSWORD ||
+    process.env.GMAIL_PASS ||
+    process.env.EMAIL_PASS ||
+    ''
+  ).trim();
+  const smtpHostRaw = (process.env.SMTP_HOST || '').trim();
+  const smtpHost =
+    smtpHostRaw ||
+    (/@(gmail|googlemail)\.com$/i.test(smtpUser) && smtpPassRaw
+      ? 'smtp.gmail.com'
+      : '');
+  const smtpPass = /gmail\.com/i.test(smtpHost)
+    ? smtpPassRaw.replace(/\s+/g, '')
+    : smtpPassRaw;
+  const smtpFromRaw = (process.env.SMTP_FROM || smtpUser).trim();
+  const smtpFrom = smtpFromRaw.includes('<')
+    ? smtpFromRaw
+    : `Competia AI <${smtpFromRaw}>`;
+  const resendSmtpWithUnverifiedDomain =
+    /resend\.com/i.test(smtpHost) && isConsumerWebmail(smtpFromRaw);
+  const hasSmtp = Boolean(
+    smtpHost && smtpUser && smtpPass && !resendSmtpWithUnverifiedDomain
+  );
+
+  let failureReason: string | undefined;
+
+  const tryResend = async (): Promise<'resend' | null> => {
+    if (!resendKey) return null;
     try {
-      const configuredFrom = (process.env.SMTP_FROM || '').trim();
-      const resendFrom =
-        configuredFrom && !isConsumerWebmail(configuredFrom)
-          ? configuredFrom
-          : 'Competia AI <onboarding@resend.dev>';
-
       const resp = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          Authorization: `Bearer ${resendKey}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
           from: resendFrom,
           to: [recipientEmail],
           subject: `[Competia AI] ${code} — ${purposeLabel}`,
+          text,
           html,
         }),
       });
       if (resp.ok) {
-        return { channel: 'resend', delivered: true };
+        return 'resend';
       }
       const errBody = await resp.text().catch(() => '');
+      console.warn(
+        `[OTP Email][Resend] Rejected for ${maskEmail(recipientEmail)} (HTTP ${resp.status}): ${errBody.slice(0, 180)}`
+      );
       if (resp.status === 403 || /testing emails|verify a domain/i.test(errBody)) {
-        fallbackReason =
-          'External email delivery via Resend requires a verified sending domain; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+        failureReason =
+          'Email cannot be sent to this Gmail/external address yet: Resend sandbox only delivers to the Resend account owner. Add Gmail SMTP secrets (SMTP_USER + SMTP_PASS App Password) or a verified RESEND_FROM domain in AI Studio Settings.';
       } else {
-        fallbackReason =
-          'Email provider declined delivery; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+        failureReason =
+          'Email provider rejected delivery to this address. Please verify your email address or server mail settings.';
       }
-    } catch {
-      fallbackReason =
-        'Email provider unreachable; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+    } catch (err) {
+      console.warn('[OTP Email][Resend] Network error:', err instanceof Error ? err.message : err);
+      failureReason = 'Email service is temporarily unreachable. Please try again.';
     }
-  }
+    return null;
+  };
 
-  const smtpHost = (process.env.SMTP_HOST || '').trim();
-  const smtpUser = (process.env.SMTP_USER || '').trim();
-  const smtpPass = (process.env.SMTP_PASS || '').trim();
-  const smtpFrom = (process.env.SMTP_FROM || smtpUser).trim();
-  const resendSmtpWithUnverifiedDomain =
-    /resend\.com/i.test(smtpHost) && isConsumerWebmail(smtpFrom);
-
-  if (smtpHost && smtpUser && smtpPass && !resendSmtpWithUnverifiedDomain) {
+  const trySmtp = async (): Promise<'smtp' | null> => {
+    if (!hasSmtp) return null;
     try {
+      const smtpPort =
+        Number(process.env.SMTP_PORT) ||
+        (smtpHost === 'smtp.gmail.com' ? 465 : 587);
       const transporter = nodemailer.createTransport({
         host: smtpHost,
-        port: Number(process.env.SMTP_PORT) || 587,
-        secure: Number(process.env.SMTP_PORT) === 465,
+        port: smtpPort,
+        secure: smtpPort === 465,
         auth: {
           user: smtpUser,
           pass: smtpPass,
@@ -199,21 +283,41 @@ async function dispatchOtpEmail(
         from: smtpFrom,
         to: recipientEmail,
         subject: `[Competia AI] ${code} — ${purposeLabel}`,
+        text,
         html,
       });
-      return { channel: 'smtp', delivered: true };
-    } catch {
-      fallbackReason =
-        'SMTP server rejected delivery; Competia issued your 6-digit OTP via the built-in cryptographic relay below.';
+      return 'smtp';
+    } catch (err) {
+      console.warn(
+        `[OTP Email][SMTP] Delivery failed for ${maskEmail(recipientEmail)}:`,
+        err instanceof Error ? err.message : err
+      );
+      failureReason =
+        'SMTP server rejected email delivery. Verify SMTP_USER and Gmail App Password (SMTP_PASS) in AI Studio Secrets.';
+      return null;
     }
+  };
+
+  // Priority:
+  // 1. Verified Resend custom domain (RESEND_FROM / non-consumer SMTP_FROM)
+  // 2. Configured SMTP server (e.g., Gmail App Password SMTP, Brevo, SendGrid) — works for ALL Candidate & Employer inboxes
+  // 3. Resend sandbox (onboarding@resend.dev) — works only for Resend owner email
+  if (resendKey && hasVerifiedResendSender) {
+    if (await tryResend()) return { channel: 'resend', delivered: true };
+    if (await trySmtp()) return { channel: 'smtp', delivered: true };
+  } else if (hasSmtp) {
+    if (await trySmtp()) return { channel: 'smtp', delivered: true };
+    if (await tryResend()) return { channel: 'resend', delivered: true };
+  } else if (resendKey) {
+    if (await tryResend()) return { channel: 'resend', delivered: true };
   }
 
   return {
     channel: 'preview_relay',
     delivered: false,
     fallbackReason:
-      fallbackReason ||
-      'Server issued a single-use cryptographic OTP via Competia’s built-in relay. Click the code badge to autofill.',
+      failureReason ||
+      'No email sender is configured. Add Gmail SMTP (SMTP_USER + SMTP_PASS) or a verified RESEND_FROM domain in AI Studio Settings.',
   };
 }
 
@@ -934,17 +1038,60 @@ async function startServer() {
   // Health check
   app.get('/api/health', (_req: Request, res: Response) => {
     const geminiActive = hasConfiguredGeminiKey();
+    const resendKey = (process.env.RESEND_API_KEY || '').trim();
+    const configuredFrom = (
+      process.env.RESEND_FROM ||
+      process.env.SMTP_FROM ||
+      ''
+    ).trim();
+    const isConsumer = /@(gmail|yahoo|outlook|hotmail|live|icloud)\.com\b/i.test(
+      configuredFrom
+    );
+    const hasVerifiedResendSender = Boolean(configuredFrom && !isConsumer);
+    const smtpUser = (
+      process.env.SMTP_USER ||
+      process.env.GMAIL_USER ||
+      process.env.EMAIL_USER ||
+      ''
+    ).trim();
+    const smtpPass = (
+      process.env.SMTP_PASS ||
+      process.env.SMTP_PASSWORD ||
+      process.env.GMAIL_APP_PASSWORD ||
+      process.env.GMAIL_PASS ||
+      process.env.EMAIL_PASS ||
+      ''
+    ).trim();
+    const smtpHost =
+      (process.env.SMTP_HOST || '').trim() ||
+      (/@(gmail|googlemail)\.com$/i.test(smtpUser) && smtpPass
+        ? 'smtp.gmail.com'
+        : '');
+    const hasSmtp = Boolean(
+      smtpHost &&
+        smtpUser &&
+        smtpPass &&
+        !(/resend\.com/i.test(smtpHost) && isConsumer)
+    );
+    const emailTransport =
+      resendKey && hasVerifiedResendSender
+        ? 'resend'
+        : hasSmtp
+        ? 'smtp'
+        : resendKey
+        ? 'resend_sandbox'
+        : 'unconfigured';
+
     res.json({
       ok: true,
       service: 'competia-ai-api',
       aiConfigured: true,
       aiMode: geminiActive ? 'gemini' : 'builtin_engine',
+      aiModel: getPrimaryGeminiModel(),
+      aiFallbackModels: getGeminiFallbackModels(),
       signingMode: process.env.OTP_SIGNING_SECRET ? 'configured' : 'auto_generated',
-      emailTransport: process.env.RESEND_API_KEY
-        ? 'resend'
-        : process.env.SMTP_HOST && process.env.SMTP_USER
-        ? 'smtp'
-        : 'builtin_relay',
+      emailTransport,
+      externalEmailReady: Boolean(hasVerifiedResendSender || hasSmtp),
     });
   });
 
@@ -1027,20 +1174,24 @@ async function startServer() {
 
       const dispatchResult = await dispatchOtpEmail(normalizedEmail, code, purpose, fullName);
 
+      if (!dispatchResult.delivered) {
+        otpChallenges.delete(challengeId);
+        res.status(503).json({
+          error:
+            dispatchResult.fallbackReason ||
+            'Unable to deliver verification email to this inbox.',
+          emailSent: false,
+        });
+        return;
+      }
+
       res.json({
         challengeId,
         maskedTarget: maskEmail(normalizedEmail),
         deliveryChannel: dispatchResult.channel,
-        emailSent: dispatchResult.delivered,
+        emailSent: true,
         expiresInSeconds: 600,
         cooldownSeconds: 60,
-        // Returned ONLY when SMTP/Resend secrets are not configured or sandbox-restricted so verification works smoothly
-        ...(dispatchResult.channel === 'preview_relay'
-          ? {
-              relayCode: code,
-              deliveryNote: dispatchResult.fallbackReason,
-            }
-          : {}),
       });
     } catch (err) {
       console.error('OTP send error:', err);
@@ -1164,6 +1315,7 @@ async function startServer() {
       expiresAt: now + clampedMinutes * 60 * 1000,
       revision: 0,
       draftCode: '',
+      draftResponses: {},
       status: 'in_progress',
     };
     assessmentSessions.set(attemptId, session);
@@ -1178,8 +1330,9 @@ async function startServer() {
 
   app.post('/api/assessments/:attemptId/autosave', (req: Request, res: Response) => {
     const { attemptId } = req.params;
-    const { code, clientRevision } = req.body as {
+    const { code, responses, clientRevision } = req.body as {
       code?: string;
+      responses?: Record<string, string>;
       clientRevision?: number;
     };
     const session = assessmentSessions.get(attemptId);
@@ -1201,6 +1354,15 @@ async function startServer() {
       return;
     }
     session.draftCode = (code || '').slice(0, 20000);
+    if (responses && typeof responses === 'object') {
+      const sanitized: Record<string, string> = {};
+      for (const [k, v] of Object.entries(responses).slice(0, 10)) {
+        if (typeof v === 'string') {
+          sanitized[k.slice(0, 64)] = v.slice(0, 12000);
+        }
+      }
+      session.draftResponses = sanitized;
+    }
     session.revision += 1;
     res.json({
       saved: true,
@@ -1208,6 +1370,803 @@ async function startServer() {
       remainingSeconds: Math.max(0, Math.floor((session.expiresAt - now) / 1000)),
       savedAt: new Date(now).toISOString(),
     });
+  });
+
+  // ---- Dynamic Multi-Industry AI Assessment Endpoints (Authenticated) ----
+
+  app.post('/api/assessments/generate', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const rate = checkRateLimit(`asmt-gen:${authUser.uid}`, 8, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        res.status(429).json({
+          error: `Too many assessment generation requests. Please retry in ${rate.retryAfterSec}s.`,
+        });
+        return;
+      }
+
+      const { jobId } = (req.body || {}) as { jobId?: string };
+      if (!isValidFirestoreId(jobId)) {
+        res.status(400).json({ error: 'A valid jobId is required to generate an assessment.' });
+        return;
+      }
+
+      // 1. Reuse existing assessment for (candidateId, jobId) — generate once!
+      try {
+        const existingList = await firestoreQueryCollection(
+          'assessments',
+          [
+            { field: 'candidateId', value: authUser.uid },
+            { field: 'jobId', value: jobId },
+          ],
+          authUser.idToken,
+          1
+        );
+        if (existingList.length > 0) {
+          const existingDoc = existingList[0];
+          const { __id: _docId, createdAt: _c, updatedAt: _u, ...publicData } = existingDoc;
+          const taskIds = Array.isArray(publicData.tasks)
+            ? publicData.tasks.map((t) => String((t as { id?: string }).id || ''))
+            : [];
+          const sigValid = verifyRecordSignature(
+            buildAssessmentCanonical({
+              id: String(publicData.id || ''),
+              candidateId: String(publicData.candidateId || ''),
+              jobId: String(publicData.jobId || ''),
+              title: String(publicData.title || ''),
+              difficulty: String(publicData.difficulty || ''),
+              taskIds,
+              createdAtIso: String(publicData.createdAtIso || ''),
+            }),
+            typeof publicData.integritySignature === 'string' ? publicData.integritySignature : undefined,
+            OTP_SECRET
+          );
+          res.json({ assessment: publicData, reused: true, signatureVerified: sigValid });
+          return;
+        }
+      } catch (qErr) {
+        console.warn('Existing assessment lookup warning:', qErr instanceof Error ? qErr.message : String(qErr));
+      }
+
+      const ai = getOptionalAiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'Gemini AI is not configured on this server. Dynamic assessment generation requires an active GEMINI_API_KEY.',
+        });
+        return;
+      }
+
+      // 2. Load authoritative candidate & job from Firestore (never blindly trust frontend payload)
+      const job = await loadAuthoritativeJob(jobId, authUser.idToken);
+      if (!job) {
+        res.status(404).json({ error: 'Selected job posting was not found.' });
+        return;
+      }
+      const candidate = await loadAuthoritativeCandidate(authUser.uid, authUser.idToken);
+
+      // 3. Deduplicate concurrent generation + persistence for same (candidate, job)
+      const lockKey = `${authUser.uid}:${jobId}`;
+      const isExistingInFlight = inFlightGenerations.has(lockKey);
+      let genPromise = inFlightGenerations.get(lockKey);
+      if (!genPromise) {
+        genPromise = (async () => {
+          const generated = await generateDynamicAssessmentWithGemini({
+            ai,
+            candidate,
+            job,
+            signingSecret: OTP_SECRET,
+          });
+          const generatedAsmt = generated.publicAssessment;
+          try {
+            await firestoreCreateDocWithServerTime(`assessments/${generatedAsmt.id}`, generatedAsmt, authUser.idToken);
+          } catch (createErr) {
+            const status = Number((createErr as { status?: number } | null)?.status || 0);
+            const msg = createErr instanceof Error ? createErr.message : String(createErr);
+            if (status === 409 || /ALREADY_EXISTS/i.test(msg)) {
+              const existing = await firestoreGetDoc(`assessments/${generatedAsmt.id}`, authUser.idToken).catch(() => null);
+              if (existing && existing.candidateId === authUser.uid) {
+                const { __id: _id, createdAt: _c, updatedAt: _u, ...publicExisting } = existing;
+                return {
+                  publicAssessment: publicExisting as unknown as GeneratedAssessmentBundle['publicAssessment'],
+                  confidentialRubric: generated.confidentialRubric,
+                };
+              }
+            }
+            throw createErr;
+          }
+          try {
+            const rubricEnvelope = encryptSecretEnvelope(generated.confidentialRubric, OTP_SECRET);
+            await firestoreCreateDocWithServerTime(
+              `assessmentSecrets/${generatedAsmt.id}`,
+              {
+                assessmentId: generatedAsmt.id,
+                candidateId: authUser.uid,
+                ...(generatedAsmt.employerOwnerId ? { employerOwnerId: generatedAsmt.employerOwnerId } : {}),
+                rubricEnvelope,
+              },
+              authUser.idToken
+            );
+          } catch (secretErr) {
+            const status = Number((secretErr as { status?: number } | null)?.status || 0);
+            const msg = secretErr instanceof Error ? secretErr.message : String(secretErr);
+            if (status !== 409 && !/ALREADY_EXISTS/i.test(msg)) {
+              throw secretErr;
+            }
+          }
+          return generated;
+        })().finally(() => {
+          inFlightGenerations.delete(lockKey);
+        });
+        inFlightGenerations.set(lockKey, genPromise);
+      }
+
+      let bundle: GeneratedAssessmentBundle;
+      try {
+        bundle = await genPromise;
+      } catch (persistOrGenErr) {
+        if (persistOrGenErr instanceof AllGeminiModelsFailedError) {
+          throw persistOrGenErr;
+        }
+        const errMsg = persistOrGenErr instanceof Error ? persistOrGenErr.message : String(persistOrGenErr);
+        // Check if a concurrent request on another worker persisted an assessment for this (candidate, job)
+        const existingAfterRace = await firestoreQueryCollection(
+          'assessments',
+          [
+            { field: 'candidateId', value: authUser.uid },
+            { field: 'jobId', value: jobId },
+          ],
+          authUser.idToken,
+          1
+        ).catch(() => []);
+        if (existingAfterRace.length > 0) {
+          const { __id: _id, createdAt: _c, updatedAt: _u, ...publicData } = existingAfterRace[0];
+          res.json({ assessment: publicData, reused: true, signatureVerified: true });
+          return;
+        }
+        if (/Firestore create failed/i.test(errMsg)) {
+          console.error('Failed to persist generated assessment to Firestore:', errMsg);
+          res.status(500).json({
+            error: 'Assessment was generated by AI but could not be saved to the database. Please retry.',
+          });
+          return;
+        }
+        throw persistOrGenErr;
+      }
+
+      res.status(isExistingInFlight ? 200 : 201).json({
+        assessment: bundle.publicAssessment,
+        reused: isExistingInFlight,
+        signatureVerified: true,
+      });
+    } catch (err) {
+      if (err instanceof AllGeminiModelsFailedError) {
+        console.error('All Gemini models failed during assessment generation:', err.attemptedModels.join(' -> '));
+        res.status(503).json({
+          error: err.userMessage,
+          code: 'AI_SERVICE_BUSY',
+          retryable: true,
+        });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      console.error('Dynamic assessment generation failed:', msg);
+      res.status(502).json({
+        error: 'We could not prepare your personalized assessment right now. Please wait a moment and try again.',
+        code: 'AI_GENERATION_UNAVAILABLE',
+        retryable: true,
+      });
+    }
+  });
+
+  app.get('/api/assessments/by-job/:jobId', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const { jobId } = req.params;
+      if (!isValidFirestoreId(jobId)) {
+        res.status(400).json({ error: 'Invalid jobId.' });
+        return;
+      }
+      const list = await firestoreQueryCollection(
+        'assessments',
+        [
+          { field: 'candidateId', value: authUser.uid },
+          { field: 'jobId', value: jobId },
+        ],
+        authUser.idToken,
+        1
+      );
+      if (list.length === 0) {
+        res.status(404).json({ error: 'No assessment found for this job.' });
+        return;
+      }
+      const { __id: _id, createdAt: _c, updatedAt: _u, ...publicData } = list[0];
+      res.json({ assessment: publicData });
+    } catch (err) {
+      console.error('Assessment by-job fetch error:', err);
+      res.status(500).json({ error: 'Unable to load assessment.' });
+    }
+  });
+
+  app.get('/api/assessments/:assessmentId', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+      const doc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!doc) {
+        res.status(404).json({ error: 'Assessment not found or access denied.' });
+        return;
+      }
+      const { __id: _id, createdAt: _c, updatedAt: _u, ...publicData } = doc;
+      res.json({ assessment: publicData });
+    } catch (err) {
+      console.error('Assessment fetch error:', err);
+      res.status(403).json({ error: 'You do not have permission to view this assessment.' });
+    }
+  });
+
+  app.post('/api/assessments/:assessmentId/submit', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const rate = checkRateLimit(`asmt-sub:${authUser.uid}`, 15, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        res.status(429).json({ error: `Rate limit exceeded. Retry in ${rate.retryAfterSec}s.` });
+        return;
+      }
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+      const { responses } = (req.body || {}) as {
+        responses?: { taskId: string; responseText: string }[];
+      };
+      if (!Array.isArray(responses) || responses.length === 0 || responses.length > 6) {
+        res.status(400).json({ error: 'Please provide responses for the assessment tasks.' });
+        return;
+      }
+
+      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!asmtDoc) {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      if (asmtDoc.candidateId !== authUser.uid) {
+        res.status(403).json({ error: 'Only the assigned candidate can submit this assessment.' });
+        return;
+      }
+
+      const tasks = Array.isArray(asmtDoc.tasks) ? asmtDoc.tasks : [];
+      const respMap = new Map(
+        responses.map((r) => [String(r.taskId || ''), String(r.responseText || '').slice(0, 12000)])
+      );
+      const structuredResponses = tasks.map((raw) => {
+        const t = raw as Record<string, unknown>;
+        const tid = String(t.id || '');
+        return {
+          taskId: tid,
+          taskTitle: String(t.title || 'Task').slice(0, 160),
+          taskType: String(t.taskType || 'written_response'),
+          targetSkill: String(t.targetSkill || 'General').slice(0, 80),
+          responseText: respMap.get(tid) || '',
+        };
+      });
+
+      const submissionId = `sub-${crypto.randomUUID().slice(0, 12)}`;
+      const submissionRecord = {
+        id: submissionId,
+        assessmentId,
+        candidateId: authUser.uid,
+        ...(typeof asmtDoc.employerOwnerId === 'string'
+          ? { employerOwnerId: asmtDoc.employerOwnerId }
+          : {}),
+        jobId: String(asmtDoc.jobId || ''),
+        responses: structuredResponses,
+        submittedAtIso: new Date().toISOString(),
+      };
+
+      await firestoreCreateDocWithServerTime(
+        `assessmentSubmissions/${submissionId}`,
+        submissionRecord,
+        authUser.idToken
+      );
+      await firestorePatchDocWithServerTime(
+        `assessments/${assessmentId}`,
+        { status: 'submitted' },
+        authUser.idToken
+      ).catch(() => {});
+
+      res.status(201).json({ submission: submissionRecord });
+    } catch (err) {
+      console.error('Assessment submission failed:', err);
+      res.status(500).json({ error: 'Unable to save assessment submission.' });
+    }
+  });
+
+  app.post('/api/assessments/:assessmentId/evaluate', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const rate = checkRateLimit(`asmt-eval:${authUser.uid}`, 10, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        res.status(429).json({ error: `Too many evaluation requests. Retry in ${rate.retryAfterSec}s.` });
+        return;
+      }
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+
+      const ai = getOptionalAiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'Gemini AI is not configured on this server. Dynamic assessment evaluation requires an active GEMINI_API_KEY.',
+        });
+        return;
+      }
+
+      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!asmtDoc) {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      if (asmtDoc.candidateId !== authUser.uid) {
+        res.status(403).json({ error: 'Only the assigned candidate can evaluate this assessment.' });
+        return;
+      }
+
+      // Check existing evaluation (idempotent)
+      const existingEvals = await firestoreQueryCollection(
+        'assessmentEvaluations',
+        [
+          { field: 'assessmentId', value: assessmentId },
+          { field: 'candidateId', value: authUser.uid },
+        ],
+        authUser.idToken,
+        1
+      ).catch(() => []);
+      if (existingEvals.length > 0) {
+        const { __id: _id, createdAt: _c, updatedAt: _u, ...evalData } = existingEvals[0];
+        res.json({ evaluation: evalData, reused: true });
+        return;
+      }
+
+      const body = (req.body || {}) as {
+        submissionId?: string;
+        responses?: { taskId: string; responseText: string }[];
+      };
+
+      let submissionId = body.submissionId && isValidFirestoreId(body.submissionId) ? body.submissionId : '';
+      let submittedResponses: { taskId: string; responseText: string }[] = [];
+
+      if (submissionId) {
+        const subDoc = await firestoreGetDoc(`assessmentSubmissions/${submissionId}`, authUser.idToken);
+        if (subDoc && Array.isArray(subDoc.responses)) {
+          submittedResponses = subDoc.responses.map((r) => ({
+            taskId: String((r as Record<string, unknown>).taskId || ''),
+            responseText: String((r as Record<string, unknown>).responseText || ''),
+          }));
+        }
+      }
+
+      const tasks = Array.isArray(asmtDoc.tasks) ? asmtDoc.tasks : [];
+      if (submittedResponses.length === 0) {
+        if (!Array.isArray(body.responses) || body.responses.length === 0) {
+          res.status(400).json({ error: 'No submission responses provided for evaluation.' });
+          return;
+        }
+        const respMap = new Map(
+          body.responses.map((r) => [String(r.taskId || ''), String(r.responseText || '').slice(0, 12000)])
+        );
+        const structuredResponses = tasks.map((raw) => {
+          const t = raw as Record<string, unknown>;
+          const tid = String(t.id || '');
+          return {
+            taskId: tid,
+            taskTitle: String(t.title || 'Task').slice(0, 160),
+            taskType: String(t.taskType || 'written_response'),
+            targetSkill: String(t.targetSkill || 'General').slice(0, 80),
+            responseText: respMap.get(tid) || '',
+          };
+        });
+        submissionId = `sub-${crypto.randomUUID().slice(0, 12)}`;
+        await firestoreCreateDocWithServerTime(
+          `assessmentSubmissions/${submissionId}`,
+          {
+            id: submissionId,
+            assessmentId,
+            candidateId: authUser.uid,
+            ...(typeof asmtDoc.employerOwnerId === 'string'
+              ? { employerOwnerId: asmtDoc.employerOwnerId }
+              : {}),
+            jobId: String(asmtDoc.jobId || ''),
+            responses: structuredResponses,
+            submittedAtIso: new Date().toISOString(),
+          },
+          authUser.idToken
+        );
+        submittedResponses = structuredResponses.map((r) => ({
+          taskId: r.taskId,
+          responseText: r.responseText,
+        }));
+      }
+
+      // Decrypt server-only confidential rubric (candidates can never read ciphertext plaintext)
+      let confidentialRubric: GeneratedAssessmentBundle['confidentialRubric'] | null = null;
+      const secretDoc = await firestoreGetDoc(`assessmentSecrets/${assessmentId}`, authUser.idToken).catch(() => null);
+      if (secretDoc && typeof secretDoc.rubricEnvelope === 'string') {
+        confidentialRubric = decryptSecretEnvelope<GeneratedAssessmentBundle['confidentialRubric']>(
+          secretDoc.rubricEnvelope,
+          OTP_SECRET
+        );
+      }
+
+      // Isolated sandbox execution boundary ONLY for coding/sql/debugging tasks (never local exec!)
+      const executionResults: CodeExecutionResult[] = [];
+      const respLookup = new Map(submittedResponses.map((r) => [r.taskId, r.responseText]));
+      for (const raw of tasks) {
+        const t = raw as Record<string, unknown>;
+        const taskType = String(t.taskType || '');
+        if (taskType === 'coding' || taskType === 'debugging' || taskType === 'sql_query') {
+          const tid = String(t.id || '');
+          const code = respLookup.get(tid) || '';
+          const execRes = await executeCodeInSandbox(
+            tid,
+            typeof t.language === 'string' ? t.language : taskType === 'sql_query' ? 'PostgreSQL SQL' : 'Python 3.11',
+            code
+          );
+          executionResults.push(execRes);
+        }
+      }
+
+      const { __id: _aId, createdAt: _ac, updatedAt: _au, ...cleanAssessment } = asmtDoc;
+      const evaluation = await evaluateAssessmentWithGemini({
+        ai,
+        assessment: cleanAssessment as unknown as GeneratedAssessmentBundle['publicAssessment'],
+        confidentialRubric,
+        responses: submittedResponses,
+        executionResults,
+        submissionId,
+        signingSecret: OTP_SECRET,
+      });
+
+      await firestoreCreateDocWithServerTime(
+        `assessmentEvaluations/${evaluation.id}`,
+        evaluation,
+        authUser.idToken
+      );
+      await firestorePatchDocWithServerTime(
+        `assessments/${assessmentId}`,
+        { status: 'evaluated' },
+        authUser.idToken
+      ).catch(() => {});
+
+      // Immediately notify the job's employer in Firestore after on-the-spot grading
+      let employerNotified = false;
+      const employerOwnerId =
+        typeof asmtDoc.employerOwnerId === 'string' && asmtDoc.employerOwnerId.trim()
+          ? asmtDoc.employerOwnerId.trim()
+          : '';
+      if (employerOwnerId) {
+        try {
+          const candidateCtx = await loadAuthoritativeCandidate(authUser.uid, authUser.idToken).catch(() => null);
+          const candidateName = (candidateCtx?.fullName || authUser.email || 'Candidate').trim().slice(0, 80);
+          const jobTitle = String(asmtDoc.jobTitle || 'Role').slice(0, 80);
+          const outcomeLabel = evaluation.passed ? 'Passed' : 'Review Recommended';
+          const description = `${candidateName} completed ${jobTitle} — Scored ${evaluation.overallScore}% (${outcomeLabel}). Graded on the spot.`.slice(0, 490);
+          await firestoreCreateDocWithServerTime(
+            `notifications/notif-eval-${evaluation.id}`,
+            {
+              recipientId: employerOwnerId,
+              senderId: authUser.uid,
+              title: 'Assessment Graded — New Result',
+              description,
+              category: 'assessment',
+              targetScreen: 26,
+              unread: true,
+            },
+            authUser.idToken
+          );
+          employerNotified = true;
+        } catch (notifErr) {
+          const status = Number((notifErr as { status?: number } | null)?.status || 0);
+          const msg = notifErr instanceof Error ? notifErr.message : String(notifErr);
+          if (status === 409 || /ALREADY_EXISTS/i.test(msg)) {
+            employerNotified = true;
+          } else {
+            console.warn('Employer notification creation warning:', msg);
+          }
+        }
+      }
+
+      res.status(201).json({
+        evaluation,
+        submissionId,
+        reused: false,
+        signatureVerified: true,
+        employerNotified,
+      });
+    } catch (err) {
+      if (err instanceof AllGeminiModelsFailedError) {
+        console.error('All Gemini models failed during assessment evaluation:', err.attemptedModels.join(' -> '));
+        res.status(503).json({
+          error: err.userMessage,
+          code: 'AI_SERVICE_BUSY',
+          retryable: true,
+        });
+        return;
+      }
+      const msg = err instanceof Error ? err.message : 'Unknown error';
+      console.error('Dynamic assessment evaluation failed:', msg);
+      res.status(502).json({
+        error: 'We could not finish evaluating your submission right now. Your answers are saved—please try again in a moment.',
+        code: 'AI_EVALUATION_UNAVAILABLE',
+        retryable: true,
+      });
+    }
+  });
+
+  app.get('/api/assessments/:assessmentId/result', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+
+      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!asmtDoc) {
+        res.status(404).json({ error: 'Assessment not found or access denied.' });
+        return;
+      }
+      const admin = await isCallerAdmin(authUser);
+      if (
+        !admin &&
+        asmtDoc.candidateId !== authUser.uid &&
+        asmtDoc.employerOwnerId !== authUser.uid
+      ) {
+        res.status(403).json({ error: 'Access denied to this assessment result.' });
+        return;
+      }
+
+      const [evalRows, subRows, violDoc] = await Promise.all([
+        firestoreQueryCollection(
+          'assessmentEvaluations',
+          [{ field: 'assessmentId', value: assessmentId }],
+          authUser.idToken,
+          1
+        ).catch(() => []),
+        firestoreQueryCollection(
+          'assessmentSubmissions',
+          [{ field: 'assessmentId', value: assessmentId }],
+          authUser.idToken,
+          1
+        ).catch(() => []),
+        firestoreGetDoc(`assessmentViolations/${assessmentId}`, authUser.idToken).catch(() => null),
+      ]);
+
+      const { __id: _a, createdAt: _ac, updatedAt: _au, ...assessment } = asmtDoc;
+      const evaluation = evalRows[0]
+        ? (({ __id: _e, createdAt: _ec, updatedAt: _eu, ...rest }) => rest)(evalRows[0])
+        : null;
+      const submission = subRows[0]
+        ? (({ __id: _s, createdAt: _sc, updatedAt: _su, ...rest }) => rest)(subRows[0])
+        : null;
+      const violations = violDoc
+        ? (({ __id: _v, createdAt: _vc, updatedAt: _vu, ...rest }) => rest)(violDoc)
+        : null;
+
+      let signatureVerified = false;
+      if (evaluation) {
+        signatureVerified = verifyRecordSignature(
+          buildEvaluationCanonical({
+            id: String(evaluation.id || ''),
+            assessmentId: String(evaluation.assessmentId || ''),
+            submissionId: String(evaluation.submissionId || ''),
+            candidateId: String(evaluation.candidateId || ''),
+            overallScore: Number(evaluation.overallScore || 0),
+            evaluatedAtIso: String(evaluation.evaluatedAtIso || ''),
+          }),
+          typeof evaluation.integritySignature === 'string' ? evaluation.integritySignature : undefined,
+          OTP_SECRET
+        );
+      }
+
+      res.json({ assessment, submission, evaluation, violations, signatureVerified });
+    } catch (err) {
+      console.error('Assessment result fetch error:', err);
+      res.status(500).json({ error: 'Unable to load assessment result.' });
+    }
+  });
+
+  // Persistent Assessment Integrity Violation State (GET)
+  app.get('/api/assessments/:assessmentId/violation', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!asmtDoc) {
+        res.status(404).json({ error: 'Assessment not found or access denied.' });
+        return;
+      }
+      const admin = await isCallerAdmin(authUser);
+      if (!admin && asmtDoc.candidateId !== authUser.uid && asmtDoc.employerOwnerId !== authUser.uid) {
+        res.status(403).json({ error: 'Access denied.' });
+        return;
+      }
+      const violDoc = await firestoreGetDoc(`assessmentViolations/${assessmentId}`, authUser.idToken).catch(() => null);
+      if (!violDoc) {
+        res.json({ violation: null });
+        return;
+      }
+      const { __id: _v, createdAt: _vc, updatedAt: _vu, ...violation } = violDoc;
+      res.json({ violation });
+    } catch (err) {
+      console.error('Violation fetch error:', err);
+      res.status(500).json({ error: 'Unable to load assessment integrity status.' });
+    }
+  });
+
+  // Record Full-Screen / Back / Tab-Switch Integrity Violation (2m -> 5m -> Permanent Lockout + Employer Alert)
+  app.post('/api/assessments/:assessmentId/violation', requireFirebaseAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const authUser = req.authUser!;
+      const { assessmentId } = req.params;
+      if (!isValidFirestoreId(assessmentId)) {
+        res.status(400).json({ error: 'Invalid assessmentId.' });
+        return;
+      }
+
+      const rate = checkRateLimit(`asmt-viol:${authUser.uid}`, 20, 5 * 60 * 1000);
+      if (!rate.allowed) {
+        res.status(429).json({ error: 'Too many integrity reports.' });
+        return;
+      }
+
+      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      if (!asmtDoc) {
+        res.status(404).json({ error: 'Assessment not found.' });
+        return;
+      }
+      if (asmtDoc.candidateId !== authUser.uid) {
+        res.status(403).json({ error: 'Only the assigned candidate can record session events.' });
+        return;
+      }
+
+      const body = (req.body || {}) as { reason?: string };
+      const reason = String(body.reason || 'Left full-screen assessment mode')
+        .replace(/[\r\n]+/g, ' ')
+        .trim()
+        .slice(0, 120);
+
+      const existing = await firestoreGetDoc(`assessmentViolations/${assessmentId}`, authUser.idToken).catch(() => null);
+      const prevCount = existing ? Math.max(0, Number(existing.violationCount || 0)) : 0;
+      const prevPermanent = Boolean(existing?.permanentlyLocked);
+      const prevEvents = Array.isArray(existing?.events) ? (existing.events as Array<Record<string, unknown>>) : [];
+
+      if (prevPermanent) {
+        const { __id: _v, createdAt: _vc, updatedAt: _vu, ...violation } = existing!;
+        res.json({ violation, employerNotified: true });
+        return;
+      }
+
+      const nextCount = Math.min(20, prevCount + 1);
+      const nowMs = Date.now();
+      let lockedUntilMs = 0;
+      let permanentlyLocked = false;
+      let timeoutLabel = '2-Min Timeout';
+
+      if (nextCount === 1) {
+        lockedUntilMs = nowMs + 2 * 60 * 1000;
+        timeoutLabel = '2-Min Timeout';
+      } else if (nextCount === 2) {
+        lockedUntilMs = nowMs + 5 * 60 * 1000;
+        timeoutLabel = '5-Min Timeout';
+      } else {
+        lockedUntilMs = 0;
+        permanentlyLocked = true;
+        timeoutLabel = 'Permanent Timeout';
+      }
+
+      const nextEvent = {
+        strike: nextCount,
+        reason,
+        timeoutLabel,
+        occurredAtIso: new Date(nowMs).toISOString(),
+      };
+      const nextEvents = [...prevEvents.slice(-19), nextEvent];
+
+      const candidateCtx = await loadAuthoritativeCandidate(authUser.uid, authUser.idToken).catch(() => null);
+      const candidateName = (candidateCtx?.fullName || authUser.email || 'Candidate').trim().slice(0, 120);
+      const jobTitle = String(asmtDoc.jobTitle || 'Role').slice(0, 160);
+      const employerOwnerId =
+        typeof asmtDoc.employerOwnerId === 'string' && asmtDoc.employerOwnerId.trim()
+          ? asmtDoc.employerOwnerId.trim()
+          : '';
+
+      const violationPayload = {
+        assessmentId,
+        candidateId: authUser.uid,
+        ...(employerOwnerId ? { employerOwnerId } : {}),
+        jobId: String(asmtDoc.jobId || ''),
+        jobTitle,
+        candidateName,
+        violationCount: nextCount,
+        lockedUntilMs,
+        permanentlyLocked,
+        events: nextEvents,
+      };
+
+      if (existing) {
+        await firestorePatchDocWithServerTime(
+          `assessmentViolations/${assessmentId}`,
+          {
+            violationCount: nextCount,
+            lockedUntilMs,
+            permanentlyLocked,
+            events: nextEvents,
+          },
+          authUser.idToken
+        );
+      } else {
+        await firestoreCreateDocWithServerTime(
+          `assessmentViolations/${assessmentId}`,
+          violationPayload,
+          authUser.idToken
+        );
+      }
+
+      // Notify employer immediately with an integrity alert notification card
+      let employerNotified = false;
+      if (employerOwnerId) {
+        try {
+          const title = permanentlyLocked
+            ? 'Assessment Locked Permanently — Integrity Alert'
+            : `Assessment Integrity Alert — ${timeoutLabel}`;
+          const description = `${candidateName} (${jobTitle}) — Strike ${nextCount}/3: ${reason}. Status: ${timeoutLabel}.`.slice(
+            0,
+            490
+          );
+          await firestoreCreateDocWithServerTime(
+            `notifications/notif-viol-${assessmentId}-${nextCount}`,
+            {
+              recipientId: employerOwnerId,
+              senderId: authUser.uid,
+              title: title.slice(0, 160),
+              description,
+              category: 'audit',
+              targetScreen: 26,
+              unread: true,
+            },
+            authUser.idToken
+          );
+          employerNotified = true;
+        } catch (notifErr) {
+          const status = Number((notifErr as { status?: number } | null)?.status || 0);
+          const msg = notifErr instanceof Error ? notifErr.message : String(notifErr);
+          if (status === 409 || /ALREADY_EXISTS/i.test(msg)) {
+            employerNotified = true;
+          } else {
+            console.warn('Violation employer notification warning:', msg);
+          }
+        }
+      }
+
+      res.status(201).json({ violation: violationPayload, employerNotified });
+    } catch (err) {
+      console.error('Violation recording error:', err);
+      res.status(500).json({ error: 'Unable to record assessment integrity event.' });
+    }
   });
 
   // 1. CV Parsing & Skill Extraction (Gemini AI when configured, otherwise Built-In Parser)
@@ -1247,9 +2206,12 @@ Return structured JSON matching the schema.`;
           }
           parts.push({ text: prompt });
 
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: { parts },
+          const { result: response } = await runGeminiWithFallback({
+            contextLabel: 'parse-cv',
+            operation: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: { parts },
             config: {
               systemInstruction:
                 'Extract structured competency claims with provenance evidence from candidate CVs accurately and conservatively.',
@@ -1304,6 +2266,7 @@ Return structured JSON matching the schema.`;
                 ],
               },
             },
+          }),
           });
 
           const parsed = JSON.parse((response.text ?? '{}').trim());
@@ -1358,9 +2321,12 @@ Candidate Submitted Code:
 ${submittedCode}
 \`\`\``;
 
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: prompt,
+          const { result: response } = await runGeminiWithFallback({
+            contextLabel: 'evaluate-code',
+            operation: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: prompt,
             config: {
               systemInstruction:
                 'You are a strict, fair senior staff software engineer grading practical coding & SQL assessments for Competia AI. Evaluate logic correctness, edge cases, algorithmic complexity, and code cleanliness.',
@@ -1418,6 +2384,7 @@ ${submittedCode}
                 ],
               },
             },
+          }),
           });
 
           const evaluation = JSON.parse((response.text ?? '{}').trim());
@@ -1460,9 +2427,12 @@ ${submittedCode}
       const ai = getOptionalAiClient();
       if (ai) {
         try {
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `Analyze this employer job posting and extract prioritized competencies, responsibilities, qualifications, and practical assessment tasks.
+          const { result: response } = await runGeminiWithFallback({
+            contextLabel: 'analyze-job',
+            operation: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: `Analyze this employer job posting and extract prioritized competencies, responsibilities, qualifications, and practical assessment tasks.
 Job Title: ${jobTitle}
 Department: ${department || 'Engineering'}
 Job Description: ${description}`,
@@ -1501,6 +2471,7 @@ Job Description: ${description}`,
                 required: ['skills', 'responsibilities', 'qualifications', 'assessmentDurationMinutes'],
               },
             },
+          }),
           });
 
           const analyzed = JSON.parse((response.text ?? '{}').trim());
@@ -1527,9 +2498,12 @@ Job Description: ${description}`,
       const ai = getOptionalAiClient();
       if (ai) {
         try {
-          const response = await ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `Create one realistic, senior-reviewed practical assessment challenge template for the category "${targetCategory}". Keep it concise and measurable.`,
+          const { result: response } = await runGeminiWithFallback({
+            contextLabel: 'generate-challenge',
+            operation: (model) =>
+              ai.models.generateContent({
+                model,
+                contents: `Create one realistic, senior-reviewed practical assessment challenge template for the category "${targetCategory}". Keep it concise and measurable.`,
             config: {
               responseMimeType: 'application/json',
               responseSchema: {
@@ -1542,6 +2516,7 @@ Job Description: ${description}`,
                 required: ['title', 'summary', 'weightLabel'],
               },
             },
+          }),
           });
           res.json(JSON.parse((response.text ?? '{}').trim()));
           return;

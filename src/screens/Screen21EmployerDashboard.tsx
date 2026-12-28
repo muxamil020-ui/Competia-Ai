@@ -5,14 +5,16 @@ import {
   ArrowRight,
   ChevronRight,
   Layers,
+  ShieldAlert,
 } from 'lucide-react';
-import { ScreenId, ApplicantCandidate, JobListing, CompanyProfile } from '../types';
+import { ScreenId, ApplicantCandidate, JobListing, CompanyProfile, NotificationItem } from '../types';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
   jobs?: JobListing[];
   applicants?: ApplicantCandidate[];
   companyProfile?: CompanyProfile;
+  notifications?: NotificationItem[];
   onSelectCandidate?: (candidate: ApplicantCandidate) => void;
 }
 
@@ -21,8 +23,10 @@ export const Screen21EmployerDashboard: React.FC<ScreenProps> = ({
   jobs = [],
   applicants = [],
   companyProfile,
+  notifications = [],
   onSelectCandidate,
 }) => {
+  const integrityAlerts = notifications.filter((n) => n.category === 'audit').slice(0, 6);
   const shortlistedCount = applicants.filter((a) => a.status === 'Shortlisted').length;
   const verifiedPoolCount = applicants.filter((a) => a.verifiedSkillsCount >= 2 || a.assessmentScore >= 70).length;
   const evaluatedApplicants = applicants.filter((a) => a.assessmentScore > 0);
@@ -91,6 +95,70 @@ export const Screen21EmployerDashboard: React.FC<ScreenProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Real-Time Assessment Integrity Alert Cards */}
+      {integrityAlerts.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-rose-600" />
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-rose-700">
+              Assessment Integrity Alerts ({integrityAlerts.length})
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3">
+            {integrityAlerts.map((alert) => {
+              const isPermanent = /permanent/i.test(`${alert.title} ${alert.description}`);
+              return (
+                <div
+                  key={alert.id}
+                  className={`rounded-xl border p-4 shadow-2xs flex flex-col gap-2 ${
+                    isPermanent
+                      ? 'bg-rose-50 border-rose-300'
+                      : 'bg-amber-50/80 border-amber-300'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <ShieldAlert
+                        className={`w-4 h-4 shrink-0 ${
+                          isPermanent ? 'text-rose-600' : 'text-amber-600'
+                        }`}
+                      />
+                      <span
+                        className={`text-xs font-extrabold truncate ${
+                          isPermanent ? 'text-rose-900' : 'text-amber-900'
+                        }`}
+                      >
+                        {alert.title}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                        isPermanent
+                          ? 'bg-rose-200 text-rose-900'
+                          : 'bg-amber-200 text-amber-900'
+                      }`}
+                    >
+                      {isPermanent ? 'Locked' : alert.unread ? 'New' : 'Logged'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed">{alert.description}</p>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-[10px] font-mono text-slate-500">{alert.timestamp}</span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(24)}
+                      className="text-[11px] font-bold text-[#0F1E36] hover:underline flex items-center gap-1"
+                    >
+                      Review Applicant <ArrowRight className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Top 5 Metrics Grid */}
       <div className="grid grid-cols-1 @xs:grid-cols-2 @2xl:grid-cols-3 @5xl:grid-cols-5 gap-3">

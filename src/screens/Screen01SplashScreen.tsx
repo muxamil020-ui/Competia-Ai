@@ -12,17 +12,15 @@ import { ScreenId } from '../types';
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
   firebaseUser?: FirebaseUser | null;
-  otpVerified?: boolean;
   activeRole?: 'candidate' | 'employer' | 'admin';
 }
 
 export const Screen01SplashScreen: React.FC<ScreenProps> = ({
   onNavigate,
   firebaseUser,
-  otpVerified,
   activeRole = 'candidate',
 }) => {
-  const isReadySession = Boolean(firebaseUser && otpVerified);
+  const isReadySession = Boolean(firebaseUser);
 
   const handleOpenWorkspace = () => {
     if (activeRole === 'admin') {

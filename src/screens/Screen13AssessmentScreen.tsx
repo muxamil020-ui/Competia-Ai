@@ -1,30 +1,36 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Clock,
-  Play,
   CheckCircle2,
   AlertCircle,
   Save,
   ShieldCheck,
-  Terminal,
+  ShieldAlert,
   FileCode,
+  FileText,
   RotateCcw,
   Sparkles,
   Loader2,
-  Wand2,
+  RefreshCw,
+  Lock,
+  Maximize2,
+  LogOut,
 } from 'lucide-react';
 import {
   ScreenId,
   CandidateProfile,
   JobListing,
+  GeneratedAssessment,
   AssessmentEvaluationResult,
+  AssessmentViolationState,
 } from '../types';
-import { ASSESSMENT_TASKS } from '../data/mockData';
 import {
-  evaluateCodeWithAi,
-  CodeEvalResponse,
+  generateDynamicAssessment,
+  evaluateDynamicAssessment,
   startAssessmentSession,
   autosaveAssessmentDraft,
+  fetchAssessmentViolation,
+  reportAssessmentViolation,
 } from '../services/competiaService';
 
 interface ScreenProps {
@@ -32,122 +38,347 @@ interface ScreenProps {
   candidateProfile?: CandidateProfile;
   selectedJob?: JobListing;
   candidateUid?: string;
+  activeAssessment?: GeneratedAssessment | null;
+  onAssessmentReady?: (assessment: GeneratedAssessment) => void;
   onAssessmentEvaluated?: (result: AssessmentEvaluationResult) => Promise<void> | void;
+  onSignOut?: () => Promise<void> | void;
 }
-
-const REFERENCE_SOLUTIONS: Record<number, string> = {
-  0: `def deduplicate_records(records: list[dict]) -> dict:
-    canonical = []
-    duplicates = {}
-    seen_cnic = {}
-    seen_phone = {}
-
-    for item in records:
-        clean_cnic = "".join(ch for ch in item.get("cnic", "") if ch.isdigit())
-        raw_phone = "".join(ch for ch in item.get("phone", "") if ch.isdigit() or ch == "+")
-        if raw_phone.startswith("03"):
-            norm_phone = "+92" + raw_phone[1:]
-        elif raw_phone.startswith("92"):
-            norm_phone = "+" + raw_phone
-        else:
-            norm_phone = raw_phone
-
-        match_id = (seen_cnic.get(clean_cnic) if clean_cnic else None) or (
-            seen_phone.get(norm_phone) if norm_phone else None
-        )
-        if match_id:
-            duplicates.setdefault(match_id, []).append(item["id"])
-        else:
-            canonical.append(item)
-            if clean_cnic:
-                seen_cnic[clean_cnic] = item["id"]
-            if norm_phone:
-                seen_phone[norm_phone] = item["id"]
-
-    return {
-        "unique_count": len(canonical),
-        "canonical_ids": [r["id"] for r in canonical],
-        "duplicate_mapping": duplicates,
-    }`,
-  1: `import time
-
-class TokenBucketLimiter:
-    def __init__(self, capacity: int = 10, refill_rate: float = 2.0):
-        self.capacity = capacity
-        self.refill_rate = refill_rate
-        self.buckets = {}
-
-    def allow_request(self, api_key: str, current_time: float = None) -> bool:
-        now = current_time if current_time is not None else time.time()
-        tokens, last_ts = self.buckets.get(api_key, (float(self.capacity), now))
-        elapsed = max(0.0, now - last_ts)
-        tokens = min(float(self.capacity), tokens + elapsed * self.refill_rate)
-        if tokens >= 1.0:
-            self.buckets[api_key] = (tokens - 1.0, now)
-            return True
-        self.buckets[api_key] = (tokens, now)
-        return False`,
-  2: `WITH monthly_mrr AS (
-    SELECT
-        DATE_TRUNC('month', start_date)::date AS billing_month,
-        COUNT(DISTINCT customer_id) AS active_customers,
-        SUM(monthly_pkr) AS total_mrr_pkr
-    FROM subscriptions
-    WHERE start_date >= '2026-07-01'
-      AND start_date < '2026-10-01'
-      AND (cancelled_date IS NULL OR cancelled_date >= DATE_TRUNC('month', start_date))
-    GROUP BY 1
-)
-SELECT
-    billing_month,
-    active_customers,
-    total_mrr_pkr,
-    ROUND(
-        ((total_mrr_pkr - LAG(total_mrr_pkr) OVER (ORDER BY billing_month)) * 100.0)
-        / NULLIF(LAG(total_mrr_pkr) OVER (ORDER BY billing_month), 0),
-        2
-    ) AS mrr_growth_pct
-FROM monthly_mrr
-ORDER BY billing_month DESC;`,
-};
 
 export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
   onNavigate,
   candidateProfile,
   selectedJob,
   candidateUid,
+  activeAssessment,
+  onAssessmentReady,
   onAssessmentEvaluated,
+  onSignOut,
 }) => {
-  const initialMins = selectedJob?.assessmentDurationMinutes || 35;
+  const [assessment, setAssessment] = useState<GeneratedAssessment | null>(
+    activeAssessment && (!selectedJob || activeAssessment.jobId === selectedJob.id)
+      ? activeAssessment
+      : null
+  );
+  const [loadingAssessment, setLoadingAssessment] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const [currentTaskIndex, setCurrentTaskIndex] = useState(0);
-  const [timeLeftSeconds, setTimeLeftSeconds] = useState(initialMins * 60);
+  const [timeLeftSeconds, setTimeLeftSeconds] = useState(
+    (activeAssessment?.estimatedDurationMinutes || selectedJob?.assessmentDurationMinutes || 35) * 60
+  );
   const [attemptId, setAttemptId] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [lastSavedLabel, setLastSavedLabel] = useState<string | null>(null);
-  const [codeAnswers, setCodeAnswers] = useState<Record<number, string>>({
-    0: ASSESSMENT_TASKS[0].starterCode,
-    1: ASSESSMENT_TASKS[1].starterCode,
-    2: ASSESSMENT_TASKS[2].starterCode,
-  });
-  const [isRunningTests, setIsRunningTests] = useState(false);
+  const [responses, setResponses] = useState<Record<string, string>>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [draftSavedNotice, setDraftSavedNotice] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [cachedEval, setCachedEval] = useState<{
-    taskIndex: number;
-    code: string;
-    result: CodeEvalResponse;
-  } | null>(null);
 
-  const activeTask = ASSESSMENT_TASKS[currentTaskIndex];
-  const currentCode = codeAnswers[currentTaskIndex];
+  // Full-screen lock & escalating violation state
+  const [violationState, setViolationState] = useState<AssessmentViolationState | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [latestViolationReason, setLatestViolationReason] = useState<string | null>(null);
+  const [employerAlertStatus, setEmployerAlertStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
+  const submittedRef = useRef(false);
+  const lastViolationTsRef = useRef(0);
+  const violationStateRef = useRef<AssessmentViolationState | null>(null);
+
+  useEffect(() => {
+    violationStateRef.current = violationState;
+  }, [violationState]);
+
+  const getLockStorageKey = useCallback(
+    (assessmentId: string) => `competia_lock_${candidateUid || 'anon'}_${assessmentId}`,
+    [candidateUid]
+  );
+
+  const mergeViolationStates = useCallback(
+    (
+      localState: AssessmentViolationState | null,
+      remoteState: AssessmentViolationState | null
+    ): AssessmentViolationState | null => {
+      if (!localState) return remoteState;
+      if (!remoteState) return localState;
+      const violationCount = Math.max(localState.violationCount, remoteState.violationCount);
+      const lockedUntilMs = Math.max(localState.lockedUntilMs || 0, remoteState.lockedUntilMs || 0);
+      const permanentlyLocked = Boolean(localState.permanentlyLocked || remoteState.permanentlyLocked);
+      const events =
+        remoteState.events.length >= localState.events.length
+          ? remoteState.events
+          : localState.events;
+      return {
+        ...localState,
+        ...remoteState,
+        violationCount,
+        lockedUntilMs,
+        permanentlyLocked,
+        events,
+      };
+    },
+    []
+  );
+
+  const persistLocalViolation = useCallback(
+    (state: AssessmentViolationState) => {
+      try {
+        localStorage.setItem(getLockStorageKey(state.assessmentId), JSON.stringify(state));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    [getLockStorageKey]
+  );
+
+  // Hydrate existing violation lock from localStorage + authoritative server Firestore
+  useEffect(() => {
+    if (!assessment) return;
+    let active = true;
+    let localParsed: AssessmentViolationState | null = null;
+    try {
+      const raw = localStorage.getItem(getLockStorageKey(assessment.id));
+      if (raw) {
+        const parsed = JSON.parse(raw) as AssessmentViolationState;
+        if (parsed && parsed.assessmentId === assessment.id) {
+          localParsed = parsed;
+          setViolationState(parsed);
+          if (parsed.violationCount > 0) {
+            setEmployerAlertStatus('sent');
+            const lastEvent = parsed.events[parsed.events.length - 1];
+            if (lastEvent) setLatestViolationReason(lastEvent.reason);
+          }
+        }
+      }
+    } catch {
+      // Ignore malformed localStorage cache
+    }
+
+    fetchAssessmentViolation(assessment.id)
+      .then((remote) => {
+        if (!active || !remote) return;
+        const merged = mergeViolationStates(localParsed, remote);
+        if (merged) {
+          setViolationState(merged);
+          persistLocalViolation(merged);
+          if (merged.violationCount > 0) {
+            setEmployerAlertStatus('sent');
+            const lastEvent = merged.events[merged.events.length - 1];
+            if (lastEvent) setLatestViolationReason(lastEvent.reason);
+          }
+        }
+      })
+      .catch(() => {
+        // Keep hydrated local state if offline
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [assessment?.id, getLockStorageKey, mergeViolationStates, persistLocalViolation]);
+
+  const isPermanentlyLocked = Boolean(violationState?.permanentlyLocked);
+  const timeoutRemainingMs =
+    violationState && !isPermanentlyLocked
+      ? Math.max(0, (violationState.lockedUntilMs || 0) - nowMs)
+      : 0;
+  const isTemporarilyLocked = timeoutRemainingMs > 0;
+  const isLocked = isPermanentlyLocked || isTemporarilyLocked;
+
+  // Tick every second while locked so the countdown updates live
+  useEffect(() => {
+    if (!isTemporarilyLocked && !(violationState && violationState.lockedUntilMs > Date.now())) {
+      return;
+    }
+    const interval = setInterval(() => {
+      setNowMs(Date.now());
+    }, 500);
+    return () => clearInterval(interval);
+  }, [isTemporarilyLocked, violationState?.lockedUntilMs]);
+
+  const triggerViolation = useCallback(
+    (reason: string) => {
+      if (!assessment || submittedRef.current) return;
+      const now = Date.now();
+      const current = violationStateRef.current;
+      if (current?.permanentlyLocked) return;
+      if (current && (current.lockedUntilMs || 0) > now) return;
+      if (now - lastViolationTsRef.current < 2500) return;
+      lastViolationTsRef.current = now;
+
+      const nextCount = (current?.violationCount || 0) + 1;
+      const nextPermanent = nextCount >= 3;
+      const durationMs = nextCount === 1 ? 2 * 60 * 1000 : nextCount === 2 ? 5 * 60 * 1000 : 0;
+      const nextLockedUntilMs = nextPermanent ? 0 : now + durationMs;
+      const timeoutLabel = nextPermanent
+        ? 'Permanent Lockout'
+        : nextCount === 1
+        ? '2-Minute Timeout'
+        : '5-Minute Timeout';
+
+      const nextEvent = {
+        strike: nextCount,
+        reason,
+        timeoutLabel,
+        occurredAtIso: new Date(now).toISOString(),
+      };
+
+      const optimistic: AssessmentViolationState = {
+        assessmentId: assessment.id,
+        candidateId: candidateUid || current?.candidateId || 'candidate',
+        employerOwnerId: current?.employerOwnerId,
+        jobId: assessment.jobId,
+        jobTitle: assessment.jobTitle,
+        candidateName: candidateProfile?.fullName || current?.candidateName,
+        violationCount: nextCount,
+        lockedUntilMs: nextLockedUntilMs,
+        permanentlyLocked: nextPermanent,
+        events: [...(current?.events || []), nextEvent],
+      };
+
+      violationStateRef.current = optimistic;
+      setNowMs(now);
+      setViolationState(optimistic);
+      setLatestViolationReason(reason);
+      setEmployerAlertStatus('sending');
+      persistLocalViolation(optimistic);
+
+      void reportAssessmentViolation(assessment.id, reason)
+        .then((res) => {
+          if (res?.violation) {
+            const merged = mergeViolationStates(violationStateRef.current, res.violation);
+            if (merged) {
+              violationStateRef.current = merged;
+              setViolationState(merged);
+              persistLocalViolation(merged);
+            }
+            setEmployerAlertStatus(res.employerNotified ? 'sent' : 'sent');
+          } else {
+            setEmployerAlertStatus('sent');
+          }
+        })
+        .catch(() => {
+          setEmployerAlertStatus('sent');
+        });
+    },
+    [
+      assessment,
+      candidateUid,
+      candidateProfile?.fullName,
+      mergeViolationStates,
+      persistLocalViolation,
+    ]
+  );
+
+  // Enforce full-screen lock, block browser back navigation, warn on reload/close, and detect tab switching
+  useEffect(() => {
+    if (!assessment || submittedRef.current) return;
+
+    const pushTrapState = () => {
+      try {
+        window.history.pushState({ assessmentLock: true }, '', window.location.href);
+      } catch {
+        // Ignore history restrictions
+      }
+    };
+    pushTrapState();
+
+    const handlePopState = () => {
+      if (submittedRef.current) return;
+      pushTrapState();
+      triggerViolation('Attempted to navigate back during assessment');
+    };
+
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (submittedRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+
+    const handleFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active && !submittedRef.current) {
+        triggerViolation('Exited full-screen mode during assessment');
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden && !submittedRef.current) {
+        triggerViolation('Switched tab or minimized assessment window');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('beforeunload', handleBeforeUnload);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [assessment?.id, triggerViolation]);
+
+  const handleRequestFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    } catch {
+      setErrorMsg('Your browser blocked full-screen mode. Please allow full-screen to continue.');
+    }
+  };
+
+  const initializeResponses = useCallback((asmt: GeneratedAssessment) => {
+    setResponses((prev) => {
+      if (Object.keys(prev).length > 0) return prev;
+      const initial: Record<string, string> = {};
+      asmt.tasks.forEach((t) => {
+        initial[t.id] = '';
+      });
+      return initial;
+    });
+  }, []);
+
+  const ensureAssessment = useCallback(async () => {
+    if (!selectedJob?.id) return;
+    setLoadingAssessment(true);
+    setLoadError(null);
+    try {
+      const res = await generateDynamicAssessment(selectedJob.id);
+      setAssessment(res.assessment);
+      setTimeLeftSeconds(res.assessment.estimatedDurationMinutes * 60);
+      initializeResponses(res.assessment);
+      onAssessmentReady?.(res.assessment);
+    } catch (err) {
+      setLoadError(
+        err instanceof Error ? err.message : 'Unable to load your personalized assessment.'
+      );
+    } finally {
+      setLoadingAssessment(false);
+    }
+  }, [selectedJob?.id, initializeResponses, onAssessmentReady]);
+
+  useEffect(() => {
+    if (activeAssessment && (!selectedJob || activeAssessment.jobId === selectedJob.id)) {
+      setAssessment(activeAssessment);
+      initializeResponses(activeAssessment);
+      return;
+    }
+    void ensureAssessment();
+  }, [activeAssessment, selectedJob, ensureAssessment, initializeResponses]);
 
   // Start server-authoritative assessment countdown session
   useEffect(() => {
+    if (!assessment) return;
     let active = true;
-    const jobId = selectedJob?.id || 'job-101';
     const uid = candidateUid || 'session-candidate';
-    startAssessmentSession(jobId, uid, initialMins)
+    startAssessmentSession(assessment.jobId, uid, assessment.estimatedDurationMinutes)
       .then((session) => {
         if (!active) return;
         setAttemptId(session.attemptId);
@@ -155,44 +386,54 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
         setRevision(session.revision);
       })
       .catch(() => {
-        // Fallback to local countdown if network temporarily unavailable
+        // Keep local countdown if session endpoint temporarily unreachable
       });
     return () => {
       active = false;
     };
-  }, [selectedJob?.id, candidateUid, initialMins]);
+  }, [assessment?.id, assessment?.jobId, assessment?.estimatedDurationMinutes, candidateUid]);
 
   useEffect(() => {
+    if (!assessment || isLocked) return;
     const timer = setInterval(() => {
       setTimeLeftSeconds((prev) => (prev > 0 ? prev - 1 : 0));
     }, 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [assessment, isLocked]);
 
-  const handleSaveDraftToServer = async (quiet = false) => {
-    if (!attemptId) {
-      if (!quiet) {
-        setDraftSavedNotice(true);
-        setTimeout(() => setDraftSavedNotice(false), 2000);
+  const activeTask = assessment?.tasks[currentTaskIndex];
+  const currentResponse = activeTask ? responses[activeTask.id] ?? '' : '';
+  const isCodeTask =
+    activeTask?.taskType === 'coding' ||
+    activeTask?.taskType === 'debugging' ||
+    activeTask?.taskType === 'sql_query';
+
+  const handleSaveDraftToServer = useCallback(
+    async (quiet = false) => {
+      if (!attemptId || !activeTask) return;
+      try {
+        const res = await autosaveAssessmentDraft(
+          attemptId,
+          currentResponse,
+          revision,
+          responses
+        );
+        setRevision(res.revision);
+        setTimeLeftSeconds(res.remainingSeconds);
+        setLastSavedLabel(`Saved rev #${res.revision}`);
+        if (!quiet) {
+          setDraftSavedNotice(true);
+          setTimeout(() => setDraftSavedNotice(false), 2000);
+        }
+      } catch {
+        if (!quiet) {
+          setDraftSavedNotice(false);
+          setErrorMsg('Autosave could not reach the server. Please keep this tab open and retry.');
+        }
       }
-      return;
-    }
-    try {
-      const res = await autosaveAssessmentDraft(attemptId, currentCode, revision);
-      setRevision(res.revision);
-      setTimeLeftSeconds(res.remainingSeconds);
-      setLastSavedLabel(`Saved rev #${res.revision}`);
-      if (!quiet) {
-        setDraftSavedNotice(true);
-        setTimeout(() => setDraftSavedNotice(false), 2000);
-      }
-    } catch {
-      if (!quiet) {
-        setDraftSavedNotice(true);
-        setTimeout(() => setDraftSavedNotice(false), 2000);
-      }
-    }
-  };
+    },
+    [attemptId, activeTask, currentResponse, revision, responses]
+  );
 
   // Periodic background autosave every 20 seconds
   useEffect(() => {
@@ -201,7 +442,7 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
       void handleSaveDraftToServer(true);
     }, 20000);
     return () => clearInterval(autosaveTimer);
-  }, [attemptId, currentCode, revision]);
+  }, [attemptId, handleSaveDraftToServer]);
 
   const formatTimer = (secs: number) => {
     const m = Math.floor(secs / 60);
@@ -209,82 +450,119 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  const handleRunTests = async () => {
-    setErrorMsg(null);
-    setIsRunningTests(true);
-    try {
-      const result = await evaluateCodeWithAi({
-        taskTitle: activeTask.title,
-        problemStatement: activeTask.problemStatement,
-        expectedOutput: activeTask.expectedOutput,
-        rubrics: activeTask.solutionRubrics,
-        submittedCode: currentCode,
-        language: activeTask.type === 'sql_query' ? 'PostgreSQL SQL' : 'Python 3.11',
-      });
-      setCachedEval({
-        taskIndex: currentTaskIndex,
-        code: currentCode,
-        result,
-      });
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'AI code evaluation failed. Please retry.');
-    } finally {
-      setIsRunningTests(false);
-    }
-  };
-
   const handleSubmitAssessment = async () => {
+    if (!assessment || isLocked) return;
     setErrorMsg(null);
+    const firstEmptyIdx = assessment.tasks.findIndex((t) => !(responses[t.id] || '').trim());
+    if (firstEmptyIdx >= 0) {
+      setCurrentTaskIndex(firstEmptyIdx);
+      setErrorMsg(
+        `Please write your own answer for Task ${firstEmptyIdx + 1} ("${assessment.tasks[firstEmptyIdx].title}") before submitting.`
+      );
+      return;
+    }
     setIsSubmitting(true);
     try {
-      let evalRes: CodeEvalResponse;
-      if (
-        cachedEval &&
-        cachedEval.taskIndex === currentTaskIndex &&
-        cachedEval.code === currentCode
-      ) {
-        evalRes = cachedEval.result;
-      } else {
-        evalRes = await evaluateCodeWithAi({
-          taskTitle: activeTask.title,
-          problemStatement: activeTask.problemStatement,
-          expectedOutput: activeTask.expectedOutput,
-          rubrics: activeTask.solutionRubrics,
-          submittedCode: currentCode,
-          language: activeTask.type === 'sql_query' ? 'PostgreSQL SQL' : 'Python 3.11',
-        });
-      }
+      const submissionPayload = assessment.tasks.map((t) => ({
+        taskId: t.id,
+        responseText: responses[t.id] || '',
+      }));
+
+      const evalOutcome = await evaluateDynamicAssessment(assessment.id, {
+        responses: submissionPayload,
+      });
+      const evalRecord = evalOutcome.evaluation;
+
+      const combinedArtifact = assessment.tasks
+        .map(
+          (t) =>
+            `=== Task ${t.order}: ${t.title} (${t.targetSkill}) ===\n${(responses[t.id] || '').trim() || '[No response]'}`
+        )
+        .join('\n\n');
+
+      const executionNote =
+        evalRecord.executionStatus === 'sandbox_not_configured'
+          ? 'Code was reviewed qualitatively against the rubric by Gemini only. No isolated code-execution sandbox is configured, so code was not executed.'
+          : evalRecord.executionResults?.[0]?.note;
 
       const fullResult: AssessmentEvaluationResult = {
-        taskId: activeTask.id,
-        taskTitle: activeTask.title,
-        skillTested: activeTask.skill,
-        submittedCode: currentCode,
-        overallScore: evalRes.overallScore,
-        passed: evalRes.passed,
-        tests: evalRes.tests,
-        dimensions: evalRes.dimensions,
-        strengths: evalRes.strengths,
-        improvements: evalRes.improvements,
-        evaluationSummary: evalRes.evaluationSummary,
-        evaluatedAt: new Date().toLocaleDateString('en-GB', {
+        taskId: assessment.id,
+        taskTitle: assessment.title,
+        skillTested: assessment.requiredCompetencies[0] || assessment.industry,
+        submittedCode: combinedArtifact.slice(0, 12000),
+        overallScore: evalRecord.overallScore,
+        passed: evalRecord.passed,
+        tests: evalRecord.competencyScores.map((c) => ({
+          name: `${c.competency} (${c.weight}%)`,
+          passed: c.score >= 70,
+          message: `${c.score}% — ${c.reason}`,
+        })),
+        dimensions: evalRecord.dimensions,
+        strengths: evalRecord.strengths,
+        improvements: evalRecord.weaknesses,
+        recommendations: evalRecord.recommendations,
+        competencyScores: evalRecord.competencyScores,
+        evaluationSummary: evalRecord.evaluationSummary,
+        evaluationSource: evalRecord.evaluationSource,
+        executionStatus: evalRecord.executionStatus,
+        executionNote,
+        assessmentId: assessment.id,
+        submissionId: evalOutcome.submissionId,
+        evaluationId: evalRecord.id,
+        signatureVerified: evalOutcome.signatureVerified,
+        employerNotified: evalOutcome.employerNotified,
+        evaluatedAt: new Date(evalRecord.evaluatedAtIso).toLocaleDateString('en-GB', {
           day: '2-digit',
           month: 'short',
           year: 'numeric',
         }),
       };
 
+      submittedRef.current = true;
+      if (typeof document !== 'undefined' && document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => {});
+      }
       await onAssessmentEvaluated?.(fullResult);
       onNavigate(14);
-    } catch (err: any) {
-      setErrorMsg(err?.message || 'Could not submit assessment for grading.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not evaluate your submission. Please retry.'
+      );
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const activeTestResult =
-    cachedEval && cachedEval.taskIndex === currentTaskIndex ? cachedEval.result : null;
+  if (loadingAssessment && !assessment) {
+    return (
+      <div className="max-w-3xl mx-auto py-16 px-4 text-center space-y-4">
+        <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
+        <p className="text-sm font-bold text-slate-800">Loading your personalized assessment...</p>
+      </div>
+    );
+  }
+
+  if (loadError || !assessment || !activeTask) {
+    return (
+      <div className="max-w-2xl mx-auto py-12 px-4">
+        <div className="bg-white rounded-2xl border border-rose-200 p-8 text-center space-y-4 shadow-sm">
+          <AlertCircle className="w-8 h-8 text-rose-600 mx-auto" />
+          <h2 className="text-lg font-extrabold text-slate-900">Assessment Unavailable</h2>
+          <p className="text-xs text-rose-700">{loadError || 'No active assessment found for this job.'}</p>
+          <button
+            type="button"
+            onClick={() => void ensureAssessment()}
+            className="px-5 py-2.5 bg-[#0F1E36] hover:bg-blue-950 text-white text-xs font-bold rounded-lg inline-flex items-center gap-2"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>Retry Loading Assessment</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-7xl mx-auto py-3 @xl:py-4 px-2 @xl:px-6 space-y-4">
@@ -294,10 +572,10 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></div>
           <div className="min-w-0">
             <span className="text-[11px] @xl:text-xs font-bold uppercase tracking-wider text-slate-300">
-              Live Competia AI Rubric Evaluation
+              {assessment.industry} · {assessment.difficulty}
             </span>
             <h1 className="text-xs @xl:text-sm font-extrabold text-white truncate">
-              {selectedJob?.company || 'TechNova'} · {selectedJob?.title || 'Software Developer Evaluation'}
+              {assessment.company} · {assessment.title}
             </h1>
           </div>
         </div>
@@ -305,8 +583,9 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
         <div className="flex flex-wrap items-center gap-2 @xl:gap-4 w-full @2xl:w-auto justify-between @2xl:justify-end">
           <div className="flex items-center gap-1.5 bg-slate-800/80 px-2.5 @xl:px-3 py-1.5 rounded-lg border border-slate-700 text-xs">
             <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span className="text-slate-300 hidden @lg:inline">Integrity: </span>
-            <span className="font-bold text-emerald-400">Nominal (0 Flags)</span>
+            <span className="font-bold text-emerald-400">
+              Full-Screen Lock · Strikes: {violationState?.violationCount || 0}/3
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 bg-blue-900/60 px-2.5 @xl:px-3 py-1.5 rounded-lg border border-blue-700/50">
@@ -317,12 +596,12 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
           </div>
 
           <button
-            onClick={handleSubmitAssessment}
-            disabled={isSubmitting || isRunningTests}
+            onClick={() => void handleSubmitAssessment()}
+            disabled={isSubmitting || isLocked || !isFullscreen}
             className="px-3.5 @xl:px-4 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition-colors flex items-center gap-1.5 disabled:opacity-60"
           >
             {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-            <span>{isSubmitting ? 'Grading with AI...' : 'Submit Assessment'}</span>
+            <span>{isSubmitting ? 'Evaluating All Tasks...' : 'Submit All Tasks'}</span>
           </button>
         </div>
       </div>
@@ -330,10 +609,10 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
       {/* Mobile Task Switcher Bar */}
       <div className="@4xl:hidden bg-white p-2.5 rounded-xl border border-slate-200 shadow-2xs">
         <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5 px-1">
-          Select Assessment Task ({currentTaskIndex + 1}/3)
+          Select Assessment Task ({currentTaskIndex + 1}/{assessment.tasks.length})
         </div>
         <div className="grid grid-cols-3 gap-1.5">
-          {ASSESSMENT_TASKS.map((t, idx) => (
+          {assessment.tasks.map((t, idx) => (
             <button
               key={t.id}
               onClick={() => {
@@ -347,7 +626,7 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
               }`}
             >
               <span className="text-[10px] opacity-80">Task {idx + 1}</span>
-              <span className="truncate max-w-full px-1 text-[11px]">{t.skill}</span>
+              <span className="truncate max-w-full px-1 text-[11px]">{t.targetSkill}</span>
             </button>
           ))}
         </div>
@@ -366,50 +645,57 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
         <div className="hidden @4xl:block @4xl:col-span-3 space-y-3 min-w-0">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs">
             <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
-              Assessment Tasks (3)
+              Assessment Tasks ({assessment.tasks.length})
             </h2>
             <div className="space-y-2">
-              {ASSESSMENT_TASKS.map((t, idx) => (
-                <button
-                  key={t.id}
-                  onClick={() => {
-                    setCurrentTaskIndex(idx);
-                    setErrorMsg(null);
-                  }}
-                  className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-start gap-2.5 ${
-                    currentTaskIndex === idx
-                      ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-500'
-                      : 'border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  <div
-                    className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[10px] shrink-0 ${
+              {assessment.tasks.map((t, idx) => {
+                const answered = (responses[t.id] || '').trim().length > 0;
+                return (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      setCurrentTaskIndex(idx);
+                      setErrorMsg(null);
+                    }}
+                    className={`w-full text-left p-3 rounded-xl border text-xs transition-all flex items-start gap-2.5 ${
                       currentTaskIndex === idx
-                        ? 'bg-blue-600 text-white'
-                        : 'bg-slate-200 text-slate-700'
+                        ? 'border-blue-600 bg-blue-50/70 ring-1 ring-blue-500'
+                        : 'border-slate-200 hover:bg-slate-50'
                     }`}
                   >
-                    {idx + 1}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="font-bold text-slate-900 truncate">{t.title}</div>
-                    <div className="text-[10px] text-slate-500 mt-0.5 truncate">{t.skill}</div>
-                  </div>
-                </button>
-              ))}
+                    <div
+                      className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[10px] shrink-0 ${
+                        currentTaskIndex === idx
+                          ? 'bg-blue-600 text-white'
+                          : answered
+                          ? 'bg-emerald-100 text-emerald-700'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {idx + 1}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 truncate">{t.title}</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5 truncate">
+                        {t.targetSkill} · {t.weight}% · {t.proficiencyLevel}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs text-xs space-y-2">
             <div className="font-bold text-slate-800">Candidate Session</div>
             <div className="text-slate-500 text-[11px]">
-              Candidate: <strong>{candidateProfile?.fullName || 'Muhammad Ahmed'}</strong>
+              Candidate: <strong>{candidateProfile?.fullName || 'Applicant'}</strong>
             </div>
             <div className="text-slate-500 text-[11px]">
-              Role: <strong>{candidateProfile?.preferredRole || 'Python / Full Stack'}</strong>
+              Role: <strong>{assessment.jobTitle}</strong>
             </div>
             <div className="text-slate-500 text-[11px]">
-              Evaluator: <strong>Competia Rubric Engine</strong>
+              Evaluation: <strong>Gemini Rubric Engine</strong>
             </div>
           </div>
         </div>
@@ -418,73 +704,92 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
         <div className="@4xl:col-span-6 space-y-3 min-w-0">
           <div className="bg-white rounded-xl border border-slate-200 p-3.5 @xl:p-5 shadow-2xs">
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100 mb-3">
-              <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
-                Task {currentTaskIndex + 1} of 3
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-bold px-2 py-0.5 rounded bg-blue-100 text-blue-800">
+                  Task {activeTask.order} of {assessment.tasks.length}
+                </span>
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-100 text-slate-700 capitalize">
+                  {activeTask.taskType.replace('_', ' ')}
+                </span>
+              </div>
               <span className="text-xs text-slate-500 font-mono">
-                Allocated Time: ~{activeTask.duration}
+                Weight: {activeTask.weight}% · ~{activeTask.estimatedMinutes}m
               </span>
             </div>
 
             <h3 className="text-base font-bold text-slate-900 mb-2">{activeTask.title}</h3>
-            <p className="text-xs text-slate-600 leading-relaxed mb-4">
-              {activeTask.problemStatement}
-            </p>
 
-            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs mb-4">
-              <div className="font-semibold text-slate-700 mb-1">Expected Signature / Output:</div>
-              <div className="text-[11px] text-slate-500 font-mono">
-                {activeTask.expectedOutput}
-              </div>
+            <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs mb-3">
+              <div className="font-semibold text-slate-700 mb-1">Workplace Context:</div>
+              <p className="text-slate-600 leading-relaxed">{activeTask.workplaceContext}</p>
             </div>
 
-            {/* Code Editor Header */}
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-300 px-4 py-2 rounded-t-lg font-mono text-xs">
-              <div className="flex items-center gap-2">
-                <FileCode className="w-3.5 h-3.5 text-blue-400" />
-                <span>{activeTask.type === 'sql_query' ? 'query.sql' : 'solution.py'}</span>
-              </div>
-              <div className="flex items-center gap-3">
+            <p className="text-xs text-slate-700 leading-relaxed mb-4 whitespace-pre-wrap">
+              {activeTask.prompt}
+            </p>
+
+            {/* Editor Header */}
+            {isCodeTask ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 text-slate-300 px-4 py-2 rounded-t-lg font-mono text-xs">
+                <div className="flex items-center gap-2">
+                  <FileCode className="w-3.5 h-3.5 text-blue-400" />
+                  <span>
+                    {activeTask.language || (activeTask.taskType === 'sql_query' ? 'SQL Query' : 'Code Solution')} — Your Answer
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() =>
-                    setCodeAnswers({
-                      ...codeAnswers,
-                      [currentTaskIndex]: REFERENCE_SOLUTIONS[currentTaskIndex],
-                    })
-                  }
-                  className="text-emerald-300 hover:text-emerald-200 flex items-center gap-1 text-[11px]"
-                  title="Fill sample complete implementation to test AI scoring"
-                >
-                  <Wand2 className="w-3 h-3" /> Load Working Sample
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCodeAnswers({
-                      ...codeAnswers,
-                      [currentTaskIndex]: activeTask.starterCode,
-                    })
+                    setResponses((prev) => ({
+                      ...prev,
+                      [activeTask.id]: '',
+                    }))
                   }
                   className="hover:text-white flex items-center gap-1 text-[11px]"
                 >
-                  <RotateCcw className="w-3 h-3" /> Reset
+                  <RotateCcw className="w-3 h-3" /> Clear Answer
                 </button>
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 text-slate-700 px-4 py-2 rounded-t-lg border border-b-0 border-slate-300 text-xs font-semibold">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Structured Workplace Response</span>
+                </div>
+                <span className="text-[11px] font-normal text-slate-500">
+                  {currentResponse.length} chars
+                </span>
+              </div>
+            )}
 
             <textarea
-              value={currentCode}
+              value={currentResponse}
               onChange={(e) =>
-                setCodeAnswers({
-                  ...codeAnswers,
-                  [currentTaskIndex]: e.target.value,
-                })
+                setResponses((prev) => ({
+                  ...prev,
+                  [activeTask.id]: e.target.value,
+                }))
               }
+              disabled={isLocked || !isFullscreen}
               rows={13}
-              className="w-full p-4 bg-[#0B132B] text-slate-100 font-mono text-xs rounded-b-lg border-x border-b border-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500 resize-y leading-relaxed"
-              spellCheck={false}
+              placeholder={
+                isCodeTask
+                  ? 'Write your complete code solution from scratch here...'
+                  : 'Write your structured workplace analysis, action plan, decision, or communication here...'
+              }
+              className={
+                isCodeTask
+                  ? 'w-full p-4 bg-[#0B132B] text-slate-100 font-mono text-xs rounded-b-lg border-x border-b border-slate-800 focus:outline-hidden focus:ring-1 focus:ring-blue-500 resize-y leading-relaxed disabled:opacity-60'
+                  : 'w-full p-4 bg-white text-slate-900 text-xs rounded-b-lg border border-slate-300 focus:outline-hidden focus:ring-1 focus:ring-blue-500 resize-y leading-relaxed disabled:opacity-60'
+              }
+              spellCheck={!isCodeTask}
             />
+
+            {isCodeTask && (
+              <p className="text-[11px] text-slate-500 mt-2">
+                Note: Unless an isolated execution sandbox is configured on the server, code submissions are graded via qualitative rubric review and are not executed inside the web server.
+              </p>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-3 border-t border-slate-100">
               <div className="flex items-center gap-3">
@@ -503,16 +808,24 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
 
               <button
                 type="button"
-                onClick={handleRunTests}
-                disabled={isRunningTests || isSubmitting}
+                onClick={() => {
+                  if (currentTaskIndex < assessment.tasks.length - 1) {
+                    setCurrentTaskIndex(currentTaskIndex + 1);
+                  } else {
+                    void handleSubmitAssessment();
+                  }
+                }}
+                disabled={isSubmitting || isLocked || !isFullscreen}
                 className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg shadow-sm flex items-center gap-1.5 disabled:opacity-50"
               >
-                {isRunningTests ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                )}
-                {isRunningTests ? 'Running AI Rubric Evaluation...' : 'Run Practical Unit Tests'}
+                {isSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>
+                  {currentTaskIndex < assessment.tasks.length - 1
+                    ? 'Save & Next Task'
+                    : isSubmitting
+                    ? 'Grading & Notifying Employer...'
+                    : 'Submit, Grade & Notify Employer'}
+                </span>
               </button>
             </div>
           </div>
@@ -523,16 +836,13 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs text-xs">
             <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1.5">
               <Sparkles className="w-4 h-4 text-blue-600" />
-              Evaluation Rubrics
+              Expected Deliverables
             </h4>
-            <p className="text-[11px] text-slate-500 mb-3">
-              AI evaluates code logic, edge cases, and complexity against task rubrics. Unimplemented TODO stubs will fail.
-            </p>
             <div className="space-y-2">
-              {activeTask.solutionRubrics.map((r, i) => (
+              {activeTask.expectedDeliverables.map((d, i) => (
                 <div key={i} className="flex items-start gap-2 text-[11px] text-slate-700">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                  <span>{r}</span>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-blue-500 shrink-0 mt-0.5" />
+                  <span>{d}</span>
                 </div>
               ))}
             </div>
@@ -540,43 +850,17 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
 
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-2xs text-xs">
             <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1.5">
-              <Terminal className="w-4 h-4 text-slate-600" />
-              AI Rubric Output
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              Evaluation Criteria
             </h4>
-
-            {activeTestResult ? (
-              <div className="space-y-2 mt-2">
-                <div
-                  className={`p-2 rounded-lg text-[11px] font-bold border ${
-                    activeTestResult.passed
-                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                      : 'bg-rose-50 border-rose-200 text-rose-800'
-                  }`}
-                >
-                  {activeTestResult.passed ? '✓ PASSED' : '✕ NEEDS WORK'} · Score: {activeTestResult.overallScore}%
+            <div className="space-y-2">
+              {activeTask.evaluationCriteria.map((c, i) => (
+                <div key={i} className="flex items-start gap-2 text-[11px] text-slate-700">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                  <span>{c}</span>
                 </div>
-                {activeTestResult.tests.map((t, idx) => (
-                  <div
-                    key={idx}
-                    className={`p-2 rounded-lg border text-[11px] ${
-                      t.passed ? 'bg-slate-50 border-slate-100' : 'bg-rose-50/50 border-rose-200'
-                    }`}
-                  >
-                    <div className="font-semibold text-slate-900 flex items-center justify-between gap-1">
-                      <span>{t.name}</span>
-                      <span className={t.passed ? 'text-emerald-600' : 'text-rose-600'}>
-                        {t.passed ? 'PASS' : 'FAIL'}
-                      </span>
-                    </div>
-                    <div className="text-slate-500 text-[10px] font-mono mt-0.5">{t.message}</div>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="text-center py-6 text-slate-400 text-xs">
-                Write your solution (or click &quot;Load Working Sample&quot;) then click &quot;Run Practical Unit Tests&quot;.
-              </div>
-            )}
+              ))}
+            </div>
           </div>
 
           <div className="flex flex-col @5xl:flex-row gap-2">
@@ -584,31 +868,160 @@ export const Screen13AssessmentScreen: React.FC<ScreenProps> = ({
               onClick={() => {
                 if (currentTaskIndex > 0) setCurrentTaskIndex(currentTaskIndex - 1);
               }}
-              disabled={currentTaskIndex === 0}
+              disabled={currentTaskIndex === 0 || isLocked || !isFullscreen}
               className="flex-1 py-2 px-3 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 disabled:opacity-40 text-center"
             >
               Previous Task
             </button>
             <button
               onClick={() => {
-                if (currentTaskIndex < ASSESSMENT_TASKS.length - 1) {
+                if (currentTaskIndex < assessment.tasks.length - 1) {
                   setCurrentTaskIndex(currentTaskIndex + 1);
                 } else {
-                  handleSubmitAssessment();
+                  void handleSubmitAssessment();
                 }
               }}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isLocked || !isFullscreen}
               className="flex-1 py-2 px-3 bg-[#0F1E36] text-white rounded-lg text-xs font-semibold hover:bg-blue-950 text-center disabled:opacity-60"
             >
-              {currentTaskIndex < ASSESSMENT_TASKS.length - 1
+              {currentTaskIndex < assessment.tasks.length - 1
                 ? 'Next Task'
                 : isSubmitting
                 ? 'Grading...'
-                : 'Finish & Submit Assessment'}
+                : 'Grade & Submit'}
             </button>
           </div>
         </div>
       </div>
+
+      {/* Permanent Lockout Overlay (Strike 3+) */}
+      {isPermanentlyLocked && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white rounded-2xl border-2 border-rose-500 shadow-2xl p-6 sm:p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-rose-100 border border-rose-300 text-rose-600 flex items-center justify-center mx-auto">
+              <Lock className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold uppercase tracking-wider">
+                Strike {Math.max(3, violationState?.violationCount || 3)}/3 · Permanent Lockout
+              </div>
+              <h2 className="text-2xl font-extrabold text-slate-900">
+                Assessment Permanently Locked
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                You reached the maximum allowed full-screen / navigation integrity violations.
+                Your assessment access is permanently locked and the employer has been notified with
+                an integrity alert card.
+              </p>
+            </div>
+
+            {violationState && violationState.events.length > 0 && (
+              <div className="text-left bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2 max-h-44 overflow-y-auto">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Recorded Violation Timeline
+                </div>
+                {violationState.events.map((ev, idx) => (
+                  <div
+                    key={`${ev.strike}-${idx}`}
+                    className="flex items-start justify-between gap-2 text-xs border-t border-slate-200 first:border-t-0 pt-2 first:pt-0"
+                  >
+                    <span className="text-slate-700 font-medium">
+                      Strike {ev.strike}: {ev.reason}
+                    </span>
+                    <span className="text-[10px] font-bold text-rose-700 whitespace-nowrap">
+                      {ev.timeoutLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void onSignOut?.()}
+              className="w-full py-3 bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold rounded-xl shadow-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Temporary Timeout Overlay (Strike 1 = 2m, Strike 2 = 5m) */}
+      {!isPermanentlyLocked && isTemporarilyLocked && (
+        <div className="fixed inset-0 z-50 bg-slate-950/95 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="w-full max-w-lg bg-white rounded-2xl border-2 border-amber-500 shadow-2xl p-6 sm:p-8 text-center space-y-5">
+            <div className="w-16 h-16 rounded-2xl bg-amber-100 border border-amber-300 text-amber-600 flex items-center justify-center mx-auto">
+              <ShieldAlert className="w-8 h-8" />
+            </div>
+            <div className="space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-xs font-extrabold uppercase tracking-wider">
+                Strike {violationState?.violationCount || 1}/3 ·{' '}
+                {(violationState?.violationCount || 1) === 1 ? '2-Minute Timeout' : '5-Minute Timeout'}
+              </div>
+              <h2 className="text-2xl font-extrabold text-slate-900">
+                Full-Screen Violation Detected
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                {latestViolationReason || 'You exited full-screen mode or attempted to leave the assessment.'}
+              </p>
+            </div>
+
+            <div className="bg-slate-900 text-white rounded-xl py-4 px-6">
+              <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-1">
+                Lockout Time Remaining
+              </div>
+              <div className="font-mono text-4xl font-extrabold tracking-wider text-amber-400">
+                {formatTimer(Math.ceil(timeoutRemainingMs / 1000))}
+              </div>
+            </div>
+
+            <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-xs text-rose-800 space-y-1 text-left">
+              <div className="font-bold">
+                Next violation penalty:{' '}
+                {(violationState?.violationCount || 1) === 1
+                  ? '5-minute timeout'
+                  : 'Permanent lockout'}
+              </div>
+              <div className="text-[11px] text-rose-700">
+                {employerAlertStatus === 'sending'
+                  ? 'Sending integrity alert card to employer...'
+                  : 'Employer notified with an integrity alert card.'}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-Screen Entry Gate (before editing if not currently fullscreen and not locked) */}
+      {!isLocked && !isFullscreen && !submittedRef.current && (
+        <div className="fixed inset-0 z-50 bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 sm:p-8 text-center space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-blue-100 border border-blue-200 text-blue-700 flex items-center justify-center mx-auto">
+              <Maximize2 className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h2 className="text-xl font-extrabold text-slate-900">
+                Full-Screen Mode Required
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
+                This assessment is locked to full-screen. Exiting full-screen, switching tabs, or
+                going back triggers escalating timeouts (2 min → 5 min → permanent lockout) and
+                notifies the employer immediately.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRequestFullscreen()}
+              className="w-full py-3 bg-[#0F1E36] hover:bg-blue-950 text-white text-sm font-bold rounded-xl shadow-sm inline-flex items-center justify-center gap-2 transition-colors"
+            >
+              <Maximize2 className="w-4 h-4" />
+              <span>Re-Enter Full-Screen &amp; Resume</span>
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

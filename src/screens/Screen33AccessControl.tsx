@@ -667,13 +667,9 @@ export const Screen33AccessControl: React.FC<ScreenProps> = ({
                         </td>
 
                         <td className="py-3.5 px-4">
-                          <div
-                            className={`font-semibold inline-flex items-center gap-1 ${
-                              user.otpVerified ? 'text-emerald-600' : 'text-amber-600'
-                            }`}
-                          >
+                          <div className="font-semibold inline-flex items-center gap-1 text-emerald-600">
                             <ShieldCheck className="w-3.5 h-3.5" />
-                            <span>{user.otpVerified ? 'OTP Verified' : 'OTP Pending'}</span>
+                            <span>Firebase Auth</span>
                           </div>
                           <div className="text-[11px] text-slate-400 mt-0.5">
                             Joined {user.joinedLabel || 'Recently'}

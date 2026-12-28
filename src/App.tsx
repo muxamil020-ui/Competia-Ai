@@ -19,6 +19,7 @@ import {
   NotificationItem,
   BillingRecordItem,
   PlatformUserRecord,
+  GeneratedAssessment,
 } from './types';
 import { INITIAL_JOBS } from './data/mockData';
 import {
@@ -101,7 +102,6 @@ import { Screen32AiPerformanceMonitoring } from './screens/Screen32AiPerformance
 import { Screen33AccessControl } from './screens/Screen33AccessControl';
 import { Screen34AdminRevenue } from './screens/Screen34AdminRevenue';
 
-const OTP_SESSION_STORAGE_KEY = 'competia_otp_uid';
 const PUBLIC_SCREENS: ScreenId[] = [1, 2, 3, 4, 27];
 
 const createEmptyBreakdown = (): ConfidenceBreakdown => ({
@@ -245,17 +245,24 @@ function mapApplicationToApplicantRow(app: ApplicationRecord): ApplicantCandidat
       : 'Under Review';
 
   const breakdown = app.breakdown || {
-    skillAssessment: Math.min(30, Math.round(((app.assessmentScore ?? 75) / 100) * 30)),
-    problemSolving: 20,
-    practicalApplication: 16,
-    cvEvidence: 12,
-    skillConsistency: 6,
+    skillAssessment:
+      typeof app.assessmentScore === 'number'
+        ? Math.min(30, Math.round((app.assessmentScore / 100) * 30))
+        : 0,
+    problemSolving: 0,
+    practicalApplication: 0,
+    cvEvidence: 0,
+    skillConsistency: 0,
   };
 
   return {
     id: app.id,
     applicationId: app.id,
     ownerId: app.ownerId,
+    assessmentId: app.assessmentId,
+    submissionId: app.submissionId,
+    evaluationId: app.evaluationId,
+    evaluationSource: app.evaluationSource,
     name,
     avatar: initials,
     email: 'verified-candidate@competia.ai',
@@ -265,19 +272,21 @@ function mapApplicationToApplicantRow(app: ApplicationRecord): ApplicantCandidat
     keySkills:
       app.verifiedSkillsSnapshot && app.verifiedSkillsSnapshot.length > 0
         ? app.verifiedSkillsSnapshot.map((s) => s.name).slice(0, 4)
-        : ['Python', 'Problem Solving'],
+        : [],
     assessmentScore: app.assessmentScore ?? 0,
     confidenceScore: app.confidenceScore ?? 0,
-    verifiedSkillsCount: app.verifiedSkillsSnapshot?.length ?? 1,
+    verifiedSkillsCount: app.verifiedSkillsSnapshot?.length ?? 0,
     status: normalizedStatus,
     breakdown,
     cvProject: `Real-time application for ${app.jobTitle} (${app.appliedDate})`,
     assessmentEvidence:
       app.evaluationSummary ||
-      (app.assessmentScore
+      (typeof app.assessmentScore === 'number'
         ? `Assessed with practical score ${app.assessmentScore}%`
         : 'Awaiting candidate completion of practical assessment.'),
-    integritySignals: 'Verified Firebase submission with rubric scoring telemetry.',
+    integritySignals: app.evaluationId
+      ? 'Linked to authenticated Firebase submission and signed rubric evaluation.'
+      : 'Pending candidate assessment completion.',
     submittedCode: app.submittedCode,
   };
 }
@@ -292,10 +301,9 @@ export default function App() {
   });
   const [activeRole, setActiveRole] = useState<'candidate' | 'employer' | 'admin'>('candidate');
 
-  // Real Firebase Auth, DB-Checked Role, Account Access Status & Post-Login OTP State
+  // Real Firebase Auth, DB-Checked Role & Account Access Status
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [authInitialized, setAuthInitialized] = useState(false);
-  const [otpVerified, setOtpVerified] = useState<boolean>(false);
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false);
   const [accountStatus, setAccountStatus] = useState<'Active' | 'Pending Review' | 'Suspended'>(
     'Active'
@@ -318,6 +326,7 @@ export default function App() {
   const [draftJob, setDraftJob] = useState<DraftJobVacancy>(() => createInitialDraftJob(''));
   const [applications, setApplications] = useState<ApplicationRecord[]>([]);
   const [latestApplication, setLatestApplication] = useState<ApplicationRecord | null>(null);
+  const [activeAssessment, setActiveAssessment] = useState<GeneratedAssessment | null>(null);
   const [latestEvaluation, setLatestEvaluation] = useState<AssessmentEvaluationResult | null>(null);
   const [applicants, setApplicants] = useState<ApplicantCandidate[]>([]);
   const [selectedCandidate, setSelectedCandidate] = useState<ApplicantCandidate | null>(null);
@@ -331,12 +340,15 @@ export default function App() {
   const [adminBillingRecords, setAdminBillingRecords] = useState<BillingRecordItem[]>([]);
   const [adminCompanies, setAdminCompanies] = useState<CompanyProfile[]>([]);
 
-  const isAuthenticated = Boolean(firebaseUser && otpVerified);
+  const isAuthenticated = Boolean(firebaseUser);
   const prevUidRef = useRef<string | null>(null);
   const authMutationInFlightRef = useRef(false);
+  const currentScreenIdRef = useRef<ScreenId>(currentScreenId);
+  useEffect(() => {
+    currentScreenIdRef.current = currentScreenId;
+  }, [currentScreenId]);
   const authReadyRef = useRef({
     hasUser: false,
-    otpVerified: false,
     isAdmin: false,
     role: 'candidate' as 'candidate' | 'employer' | 'admin',
   });
@@ -349,6 +361,7 @@ export default function App() {
     setPassportRevoked(false);
     setApplications([]);
     setLatestApplication(null);
+    setActiveAssessment(null);
     setLatestEvaluation(null);
     setApplicants([]);
     setSelectedCandidate(null);
@@ -366,11 +379,10 @@ export default function App() {
   useEffect(() => {
     authReadyRef.current = {
       hasUser: Boolean(firebaseUser),
-      otpVerified,
       isAdmin: isAdminUser,
       role: activeRole,
     };
-  }, [firebaseUser, otpVerified, isAdminUser, activeRole]);
+  }, [firebaseUser, isAdminUser, activeRole]);
 
   // Firebase Auth listener & strict DB role/access hydration
   useEffect(() => {
@@ -380,11 +392,9 @@ export default function App() {
         prevUidRef.current = null;
         authReadyRef.current = {
           hasUser: false,
-          otpVerified: false,
           isAdmin: false,
           role: 'candidate',
         };
-        setOtpVerified(false);
         setIsAdminUser(false);
         setActiveRole('candidate');
         setAccountStatus('Active');
@@ -398,18 +408,11 @@ export default function App() {
         resetDomainState(user);
       }
 
-      const tabOtpUid =
-        typeof window !== 'undefined'
-          ? window.sessionStorage.getItem(OTP_SESSION_STORAGE_KEY)
-          : null;
-      const isTabOtpValid = tabOtpUid === user.uid;
       authReadyRef.current = {
         hasUser: true,
-        otpVerified: isTabOtpValid,
         isAdmin: authReadyRef.current.isAdmin,
         role: authReadyRef.current.role,
       };
-      setOtpVerified(isTabOtpValid);
 
       if (authMutationInFlightRef.current) {
         setAuthInitialized(true);
@@ -423,7 +426,6 @@ export default function App() {
 
         authReadyRef.current = {
           hasUser: true,
-          otpVerified: isTabOtpValid,
           isAdmin: adminCapable,
           role: effectiveRole,
         };
@@ -513,7 +515,7 @@ export default function App() {
 
   // Real-time Firestore onSnapshot listeners strictly scoped to the user's DB role
   useEffect(() => {
-    if (!firebaseUser || !otpVerified) return;
+    if (!firebaseUser) return;
 
     const unsubscribers: Array<() => void> = [];
 
@@ -631,11 +633,11 @@ export default function App() {
     return () => {
       unsubscribers.forEach((fn) => fn());
     };
-  }, [firebaseUser, otpVerified, activeRole, accountStatus]);
+  }, [firebaseUser, activeRole, accountStatus]);
 
   // Navigation handler with strict single-role enforcement
   const handleNavigate = useCallback((id: ScreenId) => {
-    const authedNow = authReadyRef.current.hasUser && authReadyRef.current.otpVerified;
+    const authedNow = authReadyRef.current.hasUser;
     const dbRoleNow = authReadyRef.current.role;
 
     if (!authedNow && !PUBLIC_SCREENS.includes(id)) {
@@ -644,6 +646,13 @@ export default function App() {
     }
 
     if (authedNow) {
+      if (
+        dbRoleNow === 'candidate' &&
+        currentScreenIdRef.current === 13 &&
+        id !== 14
+      ) {
+        return;
+      }
       if (
         dbRoleNow === 'candidate' &&
         ((id >= 20 && id <= 26) || id === 28 || id >= 29)
@@ -672,7 +681,6 @@ export default function App() {
       const adminCapable = res.resolvedRole === 'admin';
       authReadyRef.current = {
         hasUser: true,
-        otpVerified: false,
         isAdmin: adminCapable,
         role: res.resolvedRole,
       };
@@ -680,10 +688,6 @@ export default function App() {
       setActiveRole(res.resolvedRole);
       setIsAdminUser(adminCapable);
       setAccountStatus(res.accountStatus);
-      setOtpVerified(false);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
-      }
       return res;
     } finally {
       authMutationInFlightRef.current = false;
@@ -697,7 +701,6 @@ export default function App() {
       const adminCapable = res.resolvedRole === 'admin';
       authReadyRef.current = {
         hasUser: true,
-        otpVerified: false,
         isAdmin: adminCapable,
         role: res.resolvedRole,
       };
@@ -705,10 +708,6 @@ export default function App() {
       setActiveRole(res.resolvedRole);
       setIsAdminUser(adminCapable);
       setAccountStatus(res.accountStatus);
-      setOtpVerified(false);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
-      }
       return res;
     } finally {
       authMutationInFlightRef.current = false;
@@ -727,7 +726,6 @@ export default function App() {
       const user = await registerWithEmailPasswordAccount(payload);
       authReadyRef.current = {
         hasUser: true,
-        otpVerified: false,
         isAdmin: false,
         role: payload.role,
       };
@@ -735,25 +733,17 @@ export default function App() {
       setActiveRole(payload.role);
       setIsAdminUser(false);
       setAccountStatus(payload.role === 'employer' ? 'Pending Review' : 'Active');
-      setOtpVerified(false);
-      if (typeof window !== 'undefined') {
-        window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
-      }
       return user;
     } finally {
       authMutationInFlightRef.current = false;
     }
   };
 
-  const handleCompleteOtpVerification = async (
+  const handleCompleteSignIn = async (
     user: FirebaseUser,
     role: 'candidate' | 'employer' | 'admin',
     targetScreen?: ScreenId
   ) => {
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.setItem(OTP_SESSION_STORAGE_KEY, user.uid);
-    }
-
     let resolvedAccess = { role, status: accountStatus };
     try {
       resolvedAccess = await resolveUserAccessFromFirestore(user);
@@ -766,13 +756,11 @@ export default function App() {
 
     authReadyRef.current = {
       hasUser: true,
-      otpVerified: true,
       isAdmin: adminCapable,
       role: effectiveRole,
     };
     setFirebaseUser(user);
     setAccountStatus(resolvedAccess.status);
-    setOtpVerified(true);
     setActiveRole(effectiveRole);
     setIsAdminUser(adminCapable);
 
@@ -817,17 +805,15 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    if (typeof window !== 'undefined') {
-      window.sessionStorage.removeItem(OTP_SESSION_STORAGE_KEY);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
     }
     prevUidRef.current = null;
     authReadyRef.current = {
       hasUser: false,
-      otpVerified: false,
       isAdmin: false,
       role: 'candidate',
     };
-    setOtpVerified(false);
     setIsAdminUser(false);
     setActiveRole('candidate');
     setAccountStatus('Active');
@@ -899,6 +885,9 @@ export default function App() {
 
     setApplications((prev) => [newApp, ...prev]);
     setLatestApplication(newApp);
+    if (activeAssessment && activeAssessment.jobId !== job.id) {
+      setActiveAssessment(null);
+    }
     setJobs((prev) =>
       prev.map((j) => (j.id === job.id ? { ...j, applicantsCount: j.applicantsCount + 1 } : j))
     );
@@ -921,73 +910,95 @@ export default function App() {
   const handleAssessmentEvaluated = async (result: AssessmentEvaluationResult) => {
     setLatestEvaluation(result);
 
-    const newStatus = result.overallScore >= 70 ? 'VERIFIED' : 'TESTED';
-    const targetSkillLower = result.skillTested.toLowerCase();
+    const competencyTargets =
+      result.competencyScores && result.competencyScores.length > 0
+        ? result.competencyScores.map((cs) => ({
+            name: cs.competency,
+            score: Math.max(0, Math.min(100, Math.round(cs.score))),
+            notes: cs.reason || result.evaluationSummary,
+          }))
+        : [
+            {
+              name: result.skillTested,
+              score: Math.max(0, Math.min(100, Math.round(result.overallScore))),
+              notes: result.evaluationSummary,
+            },
+          ];
 
-    const matchedExisting = skills.some(
-      (s) =>
-        s.name.toLowerCase().includes(targetSkillLower) ||
-        targetSkillLower.includes(s.name.toLowerCase())
-    );
+    const toConfidenceLabel = (score: number): SkillItem['confidence'] =>
+      score >= 75 ? 'High' : score >= 50 ? 'Medium' : 'Low';
 
-    const updatedSkills: SkillItem[] = matchedExisting
-      ? skills.map((s) =>
-          s.name.toLowerCase().includes(targetSkillLower) ||
-          targetSkillLower.includes(s.name.toLowerCase())
-            ? {
-                ...s,
-                status: newStatus,
-                score: result.overallScore,
-                confidence: result.overallScore >= 75 ? 'High' : 'Medium',
-                evidenceSource: `AI Practical Assessment #${result.taskId}`,
-                verifiedAt: result.evaluatedAt,
-                verifiedNotes: result.evaluationSummary,
-              }
-            : s
-        )
-      : [
-          {
-            id: `sk-${Date.now()}`,
-            name: result.skillTested,
-            category: 'technical',
-            status: newStatus,
-            confidence: result.overallScore >= 75 ? 'High' : 'Medium',
-            score: result.overallScore,
-            evidenceSource: `AI Practical Assessment #${result.taskId}`,
-            verifiedAt: result.evaluatedAt,
-            verifiedNotes: result.evaluationSummary,
-          },
-          ...skills,
-        ];
+    let updatedSkills: SkillItem[] = skills.map((s) => {
+      const sLower = s.name.toLowerCase();
+      const hit = competencyTargets.find(
+        (t) =>
+          sLower.includes(t.name.toLowerCase()) ||
+          t.name.toLowerCase().includes(sLower)
+      );
+      if (!hit) return s;
+      return {
+        ...s,
+        status: hit.score >= 70 ? 'VERIFIED' : 'TESTED',
+        score: hit.score,
+        confidence: toConfidenceLabel(hit.score),
+        evidenceSource: `AI Practical Assessment #${result.taskId}`,
+        verifiedAt: result.evaluatedAt,
+        verifiedNotes: hit.notes,
+      };
+    });
+
+    const newSkillsToAdd: SkillItem[] = [];
+    for (const target of competencyTargets) {
+      const tLower = target.name.toLowerCase();
+      const alreadyPresent = updatedSkills.some(
+        (s) => s.name.toLowerCase().includes(tLower) || tLower.includes(s.name.toLowerCase())
+      );
+      if (!alreadyPresent && target.name.trim()) {
+        newSkillsToAdd.push({
+          id: `sk-${Date.now()}-${newSkillsToAdd.length}`,
+          name: target.name,
+          category: 'general',
+          status: target.score >= 70 ? 'VERIFIED' : 'TESTED',
+          confidence: toConfidenceLabel(target.score),
+          score: target.score,
+          evidenceSource: `AI Practical Assessment #${result.taskId}`,
+          verifiedAt: result.evaluatedAt,
+          verifiedNotes: target.notes,
+        });
+      }
+    }
+    if (newSkillsToAdd.length > 0) {
+      updatedSkills = [...newSkillsToAdd, ...updatedSkills];
+    }
 
     setSkills(updatedSkills);
 
     const nextBreakdown: ConfidenceBreakdown = {
-      skillAssessment: Math.min(
-        30,
-        Math.max(10, Math.round((result.dimensions.technicalSkill / 100) * 30))
+      skillAssessment: Math.max(
+        0,
+        Math.min(30, Math.round((result.dimensions.technicalSkill / 100) * 30))
       ),
-      problemSolving: Math.min(
-        25,
-        Math.max(8, Math.round((result.dimensions.problemSolving / 100) * 25))
+      problemSolving: Math.max(
+        0,
+        Math.min(25, Math.round((result.dimensions.problemSolving / 100) * 25))
       ),
-      practicalApplication: Math.min(
-        20,
-        Math.max(6, Math.round((result.dimensions.practicalApplication / 100) * 20))
+      practicalApplication: Math.max(
+        0,
+        Math.min(20, Math.round((result.dimensions.practicalApplication / 100) * 20))
       ),
-      cvEvidence: Math.min(
-        15,
-        Math.max(
-          9,
+      cvEvidence: Math.max(
+        0,
+        Math.min(
+          15,
           Math.round(
             updatedSkills.length * 1.5 +
-              (candidateProfile.extractedProjects?.length || 1) * 2
+              (candidateProfile.extractedProjects?.length || 0) * 2
           )
         )
       ),
-      skillConsistency: Math.min(
-        10,
-        Math.max(4, Math.round((result.dimensions.consistencyEdgeCases / 100) * 10))
+      skillConsistency: Math.max(
+        0,
+        Math.min(10, Math.round((result.dimensions.consistencyEdgeCases / 100) * 10))
       ),
     };
 
@@ -1035,6 +1046,10 @@ export default function App() {
           year: 'numeric',
         }),
       status: 'Assessment Completed',
+      ...(result.assessmentId ? { assessmentId: result.assessmentId } : {}),
+      ...(result.submissionId ? { submissionId: result.submissionId } : {}),
+      ...(result.evaluationId ? { evaluationId: result.evaluationId } : {}),
+      ...(result.evaluationSource ? { evaluationSource: result.evaluationSource } : {}),
       assessmentScore: result.overallScore,
       confidenceScore: nextConfidenceScore,
       submittedCode: result.submittedCode,
@@ -1067,13 +1082,16 @@ export default function App() {
         nextBreakdown
       );
       await saveApplicationToFirestore(firebaseUser, appToSave, Boolean(existingForJob));
-      await createNotificationToFirestore(firebaseUser.uid, {
-        recipientId: selectedJob.ownerId || firebaseUser.uid,
-        title: 'Assessment Completed',
-        description: `${updatedProfile.fullName} scored ${result.overallScore}% on ${selectedJob.title} (Confidence ${nextConfidenceScore}/100).`,
-        category: 'assessment',
-        targetScreen: selectedJob.ownerId ? 26 : 14,
-      }).catch(() => {});
+      const employerOwnerId = selectedJob.ownerId || existingForJob?.employerOwnerId;
+      if (!result.employerNotified) {
+        await createNotificationToFirestore(firebaseUser.uid, {
+          recipientId: employerOwnerId || firebaseUser.uid,
+          title: employerOwnerId ? 'Assessment Graded — New Result' : 'Assessment Completed',
+          description: `${updatedProfile.fullName} scored ${result.overallScore}% on ${selectedJob.title} (Confidence ${nextConfidenceScore}/100). Graded on the spot.`,
+          category: 'assessment',
+          targetScreen: employerOwnerId ? 26 : 14,
+        }).catch(() => {});
+      }
     }
   };
 
@@ -1138,6 +1156,7 @@ export default function App() {
       type: draft.type || 'Full-time',
       salaryRange: draft.salaryRange,
       department: draft.department,
+      ...(draft.industry ? { industry: draft.industry } : {}),
       description: draft.description,
       requiredSkills: draft.analyzedSkills.map((s) => ({
         name: s.name,
@@ -1167,38 +1186,66 @@ export default function App() {
     amountPkr: number;
     creditsAdded: number;
     referenceCode: string;
-  }) => {
+  }): Promise<BillingRecordItem> => {
     const nextCredits = companyProfile.creditsRemaining + payload.creditsAdded;
     const nextMonthlyLimit =
       payload.planTier === 'enterprise' ? 1000 : payload.planTier === 'pro' ? 250 : 50;
+    const safeCompanyNameRaw = (
+      companyProfile.companyName ||
+      firebaseUser?.displayName ||
+      'Subscribed Company'
+    ).trim();
+    const safeCompanyName =
+      safeCompanyNameRaw.length >= 2 ? safeCompanyNameRaw : 'Subscribed Company';
+
+    const cleanRef = payload.referenceCode.trim();
+    const safeRef =
+      cleanRef.length >= 4
+        ? cleanRef.slice(0, 80)
+        : `${payload.paymentMethod.toUpperCase()}-${Date.now().toString().slice(-6)}`;
+
     const updatedCompany: CompanyProfile = {
       ...companyProfile,
+      companyName: safeCompanyName,
       planTier: payload.planTier,
       creditsRemaining: nextCredits,
       monthlyCreditsLimit: Math.max(nextMonthlyLimit, nextCredits),
     };
     setCompanyProfile(updatedCompany);
 
+    let recordId = `bill-${Date.now()}`;
     if (firebaseUser) {
-      const safeCompanyName = (
-        updatedCompany.companyName ||
-        firebaseUser.displayName ||
-        'Subscribed Company'
-      ).trim();
-      await saveCompanyProfileToFirestore(firebaseUser, {
-        ...updatedCompany,
-        companyName: safeCompanyName.length >= 2 ? safeCompanyName : 'Subscribed Company',
-      });
-      await recordBillingTransactionToFirestore(firebaseUser, {
-        companyName: safeCompanyName.length >= 2 ? safeCompanyName : 'Subscribed Company',
+      await saveCompanyProfileToFirestore(firebaseUser, updatedCompany);
+      recordId = await recordBillingTransactionToFirestore(firebaseUser, {
+        companyName: safeCompanyName,
         planTier: payload.planTier,
         amountPkr: payload.amountPkr,
         creditsAdded: payload.creditsAdded,
         paymentMethod: payload.paymentMethod,
-        referenceCode: payload.referenceCode,
+        referenceCode: safeRef,
         status: 'Recorded (Manual/Simulated)',
       });
     }
+
+    return {
+      id: recordId,
+      ownerId: firebaseUser?.uid,
+      companyName: safeCompanyName,
+      planTier: payload.planTier,
+      amountPkr: payload.amountPkr,
+      creditsAdded: payload.creditsAdded,
+      paymentMethod: payload.paymentMethod,
+      referenceCode: safeRef,
+      status: 'Recorded (Manual/Simulated)',
+      createdAtLabel: new Date().toLocaleString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      createdAtMs: Date.now(),
+    };
   };
 
   // Admin Rule Add
@@ -1324,7 +1371,6 @@ export default function App() {
           <Screen01SplashScreen
             onNavigate={handleNavigate}
             firebaseUser={firebaseUser}
-            otpVerified={otpVerified}
             activeRole={activeRole}
           />
         );
@@ -1333,13 +1379,9 @@ export default function App() {
           <Screen02Login
             onNavigate={handleNavigate}
             onRoleChange={setActiveRole}
-            firebaseUser={firebaseUser}
-            otpVerified={otpVerified}
-            activeRole={activeRole}
             onSignInGoogle={handleSignInGoogle}
             onSignInEmailPassword={handleSignInEmailPassword}
-            onCompleteOtpVerification={handleCompleteOtpVerification}
-            onSignOut={handleSignOut}
+            onCompleteSignIn={handleCompleteSignIn}
           />
         );
       case 3:
@@ -1351,7 +1393,7 @@ export default function App() {
             setCandidateProfile={setCandidateProfile}
             onSignInGoogle={handleSignInGoogle}
             onRegisterEmailPassword={handleRegisterEmailPassword}
-            onCompleteOtpVerification={handleCompleteOtpVerification}
+            onCompleteSignIn={handleCompleteSignIn}
           />
         );
       case 4:
@@ -1362,7 +1404,9 @@ export default function App() {
             onNavigate={handleNavigate}
             candidateProfile={candidateProfile}
             setCandidateProfile={setCandidateProfile}
-            onSaveProfile={(p) => handleSaveWorkspace(p)}
+            skills={skills}
+            setSkills={setSkills}
+            onSaveProfile={(p, s) => handleSaveWorkspace(p, s)}
           />
         );
       case 6:
@@ -1431,6 +1475,8 @@ export default function App() {
           <Screen12AssessmentInstructions
             onNavigate={handleNavigate}
             selectedJob={selectedJob}
+            activeAssessment={activeAssessment}
+            onAssessmentReady={setActiveAssessment}
           />
         );
       case 13:
@@ -1440,7 +1486,10 @@ export default function App() {
             candidateProfile={candidateProfile}
             selectedJob={selectedJob}
             candidateUid={firebaseUser?.uid}
+            activeAssessment={activeAssessment}
+            onAssessmentReady={setActiveAssessment}
             onAssessmentEvaluated={handleAssessmentEvaluated}
+            onSignOut={handleSignOut}
           />
         );
       case 14:
@@ -1494,6 +1543,9 @@ export default function App() {
               const matchedJob = jobs.find((j) => j.id === app.jobId);
               if (matchedJob) {
                 setSelectedJob(matchedJob);
+                if (activeAssessment && activeAssessment.jobId !== matchedJob.id) {
+                  setActiveAssessment(null);
+                }
               }
               setLatestApplication(app);
               handleNavigate(12);
@@ -1517,6 +1569,7 @@ export default function App() {
             applicants={applicants}
             companyProfile={companyProfile}
             onSelectCandidate={setSelectedCandidate}
+            notifications={notifications}
           />
         );
       case 22:
@@ -1645,7 +1698,6 @@ export default function App() {
           <Screen01SplashScreen
             onNavigate={handleNavigate}
             firebaseUser={firebaseUser}
-            otpVerified={otpVerified}
             activeRole={activeRole}
           />
         );
@@ -1671,10 +1723,16 @@ export default function App() {
     accountStatus !== 'Active' &&
     !PUBLIC_SCREENS.includes(currentScreenId);
 
+  const isAssessmentFrozen =
+    isAuthenticated &&
+    activeRole === 'candidate' &&
+    !isAccountSuspended &&
+    currentScreenId === 13;
   const isCandidateFlow =
     isAuthenticated &&
     activeRole === 'candidate' &&
     !isAccountSuspended &&
+    !isAssessmentFrozen &&
     ((currentScreenId >= 5 && currentScreenId <= 19) || currentScreenId === 27);
   const isEmployerFlow =
     isAuthenticated &&
@@ -1690,9 +1748,21 @@ export default function App() {
     currentScreenId >= 29 &&
     currentScreenId <= 34;
   const showMobileBottomNav =
-    isAuthenticated && !isUnapprovedEmployer && !isAccountSuspended && currentScreenId >= 5;
+    isAuthenticated &&
+    !isUnapprovedEmployer &&
+    !isAccountSuspended &&
+    !isAssessmentFrozen &&
+    currentScreenId >= 5;
 
   const renderContentWithLayout = () => {
+    if (isAssessmentFrozen) {
+      return (
+        <main className="@container fixed inset-0 z-40 bg-[#F8FAFC] overflow-y-auto w-screen h-screen">
+          {renderActiveScreen()}
+        </main>
+      );
+    }
+
     if (isAccountSuspended && !PUBLIC_SCREENS.includes(currentScreenId)) {
       return (
         <div className="flex flex-col flex-1 min-h-0">

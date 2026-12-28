@@ -1,19 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  FileCode,
   CheckCircle2,
   ShieldCheck,
-  Award,
   ArrowRight,
   ArrowLeft,
-  Terminal,
-  ExternalLink,
   Code2,
   FolderGit2,
-  Check,
   QrCode,
+  Loader2,
+  Info,
+  ShieldAlert,
 } from 'lucide-react';
-import { ScreenId, ApplicantCandidate } from '../types';
+import {
+  ScreenId,
+  ApplicantCandidate,
+  GeneratedAssessment,
+  AssessmentSubmissionRecord,
+  AssessmentEvaluationRecord,
+  AssessmentViolationState,
+} from '../types';
+import { fetchAssessmentResult } from '../services/competiaService';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
@@ -25,27 +31,6 @@ interface ScreenProps {
   ) => Promise<void> | void;
 }
 
-const DEFAULT_PYTHON_ARTIFACT = `def deduplicate_records(records: list[dict]) -> dict:
-    canonical = []
-    duplicates = {}
-    seen_cnic = {}
-    seen_phone = {}
-    
-    for item in records:
-        clean_cnic = "".join(ch for ch in item.get("cnic", "") if ch.isdigit())
-        raw_phone = "".join(ch for ch in item.get("phone", "") if ch.isdigit() or ch == "+")
-        normalized_phone = "+92" + raw_phone[1:] if raw_phone.startswith("03") else raw_phone
-        
-        match_id = seen_cnic.get(clean_cnic) or seen_phone.get(normalized_phone)
-        if match_id:
-            duplicates.setdefault(match_id, []).append(item["id"])
-        else:
-            canonical.append(item)
-            seen_cnic[clean_cnic] = item["id"]
-            seen_phone[normalized_phone] = item["id"]
-            
-    return {"unique_count": len(canonical), "canonical_ids": [r["id"] for r in canonical], "duplicate_mapping": duplicates}`;
-
 export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
   onNavigate,
   candidate,
@@ -54,6 +39,34 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'code' | 'cv_project' | 'session'>('code');
   const [interviewNote, setInterviewNote] = useState('');
   const [decisionFeedback, setDecisionFeedback] = useState<string | null>(null);
+  const [loadingEvidence, setLoadingEvidence] = useState(false);
+  const [evidence, setEvidence] = useState<{
+    assessment: GeneratedAssessment;
+    submission: AssessmentSubmissionRecord | null;
+    evaluation: AssessmentEvaluationRecord | null;
+    violations?: AssessmentViolationState | null;
+    signatureVerified: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setEvidence(null);
+    if (!candidate?.assessmentId) return;
+    let active = true;
+    setLoadingEvidence(true);
+    fetchAssessmentResult(candidate.assessmentId)
+      .then((res) => {
+        if (active) setEvidence(res);
+      })
+      .catch(() => {
+        // Leave evidence null; screen falls back cleanly to application snapshot
+      })
+      .finally(() => {
+        if (active) setLoadingEvidence(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [candidate?.assessmentId]);
 
   if (!candidate) {
     return (
@@ -61,7 +74,7 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
         <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-3 shadow-2xs">
           <div className="text-base font-bold text-slate-900">No applicant selected</div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Select an applicant from your company&apos;s verified applicants pool to inspect their submitted assessment code and evidence.
+            Select an applicant from your company&apos;s verified applicants pool to inspect their submitted assessment artifacts and evidence.
           </p>
           <button
             onClick={() => onNavigate(24)}
@@ -74,7 +87,8 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
     );
   }
 
-  const displayCode = candidate.submittedCode?.trim() || '// No code artifact submitted by candidate yet.';
+  const displayArtifact =
+    candidate.submittedCode?.trim() || 'No submission artifact recorded yet.';
 
   const triggerDecision = async (
     decision: 'Shortlisted' | 'Interview Scheduled' | 'Hired' | 'Rejected',
@@ -157,7 +171,7 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
             }`}
           >
             <FolderGit2 className="w-4 h-4 shrink-0" />
-            <span>CV Project Proof</span>
+            <span>Application Provenance</span>
           </button>
           <button
             onClick={() => setActiveTab('session')}
@@ -168,59 +182,91 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
             }`}
           >
             <ShieldCheck className="w-4 h-4 shrink-0" />
-            <span>Ethical Integrity Audit</span>
+            <span>Verification Integrity</span>
           </button>
         </div>
 
-        {/* Tab Content 1: Code Artifact */}
+        {/* Tab Content 1: Real Assessment Artifact & Competency Scores */}
         {activeTab === 'code' && (
           <div className="pt-6 space-y-4">
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs">
               <div className="flex flex-col @xl:flex-row @xl:items-center justify-between gap-2 mb-2">
                 <div>
                   <span className="font-bold text-slate-900 text-sm">
-                    Practical Assessment Artifact ({candidate.keySkills.slice(0, 2).join(' · ')})
+                    {evidence?.assessment.title ||
+                      `Practical Assessment (${candidate.keySkills.slice(0, 2).join(' · ')})`}
                   </span>
                   <div className="text-slate-500 text-[11px] mt-0.5">
-                    {candidate.assessmentEvidence}
+                    {evidence?.evaluation?.evaluationSummary || candidate.assessmentEvidence}
                   </div>
                 </div>
                 <span className="font-mono font-bold text-emerald-700 bg-emerald-100 px-2 py-1 rounded text-xs self-start @xl:self-auto shrink-0">
-                  Score: {candidate.assessmentScore}% · Rubric Verified
+                  Score: {evidence?.evaluation?.overallScore ?? candidate.assessmentScore}%
+                  {evidence?.evaluation?.evaluationSource ? ` · ${evidence.evaluation.evaluationSource.toUpperCase()}` : ''}
                 </span>
               </div>
+              {evidence?.evaluation?.executionStatus === 'sandbox_not_configured' && (
+                <div className="mt-2 p-2.5 bg-white border border-slate-200 rounded-lg text-[11px] text-slate-600 flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+                  <span>
+                    No isolated code-execution sandbox is configured. Code responses were evaluated qualitatively by Gemini rubric analysis only.
+                  </span>
+                </div>
+              )}
             </div>
 
-            {/* Code Snippet Box */}
-            <div className="rounded-xl overflow-hidden border border-slate-800 bg-[#0B132B] text-slate-100 font-mono text-xs shadow-md min-w-0 max-w-full">
-              <div className="bg-slate-900 px-3.5 @xl:px-4 py-2 text-slate-400 text-[11px] flex flex-wrap justify-between items-center gap-2 border-b border-slate-800">
-                <span>submission_artifact.py ({candidate.name})</span>
-                <span className="text-emerald-400">Rubric Audited · Authenticated Submission</span>
+            {loadingEvidence && (
+              <div className="py-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                <span>Loading detailed rubric evidence...</span>
               </div>
-              <pre className="p-3 @xl:p-4 overflow-x-auto text-[11px] leading-relaxed max-w-full">
-                {displayCode}
-              </pre>
-            </div>
+            )}
 
-            {/* Test Case Assertions */}
-            <div className="grid grid-cols-1 @2xl:grid-cols-3 gap-2 text-[11px]">
-              <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-900 font-semibold flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                <span>CNIC Normalizer: PASSED</span>
+            {/* Detailed Competency Scores from Stored Evaluation */}
+            {evidence?.evaluation?.competencyScores && (
+              <div className="grid grid-cols-1 @2xl:grid-cols-2 gap-3 text-xs">
+                {evidence.evaluation.competencyScores.map((c, idx) => (
+                  <div key={idx} className="p-3.5 bg-white rounded-xl border border-slate-200 space-y-1">
+                    <div className="flex items-center justify-between font-bold text-slate-900">
+                      <span>{c.competency} ({c.weight}%)</span>
+                      <span className="font-mono text-blue-600">{c.score}%</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600">{c.reason}</p>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-900 font-semibold flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                <span>+92 Standardizer: PASSED</span>
+            )}
+
+            {/* Actual Submitted Responses */}
+            {evidence?.submission?.responses && evidence.submission.responses.length > 0 ? (
+              <div className="space-y-3">
+                {evidence.submission.responses.map((resp, idx) => (
+                  <div key={resp.taskId || idx} className="rounded-xl overflow-hidden border border-slate-800 bg-[#0B132B] text-slate-100 font-mono text-xs shadow-sm">
+                    <div className="bg-slate-900 px-3.5 py-2 text-slate-300 text-[11px] flex flex-wrap justify-between gap-2 border-b border-slate-800">
+                      <span>{resp.taskTitle} ({resp.targetSkill})</span>
+                      <span className="text-blue-400 uppercase">{resp.taskType.replace('_', ' ')}</span>
+                    </div>
+                    <pre className="p-3 @xl:p-4 overflow-x-auto text-[11px] leading-relaxed whitespace-pre-wrap">
+                      {resp.responseText || '[No response submitted]'}
+                    </pre>
+                  </div>
+                ))}
               </div>
-              <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-900 font-semibold flex items-center gap-2">
-                <Check className="w-3.5 h-3.5 text-emerald-600 stroke-[3]" />
-                <span>O(N) Complexity: PASSED</span>
+            ) : (
+              <div className="rounded-xl overflow-hidden border border-slate-800 bg-[#0B132B] text-slate-100 font-mono text-xs shadow-md min-w-0 max-w-full">
+                <div className="bg-slate-900 px-3.5 @xl:px-4 py-2 text-slate-400 text-[11px] flex flex-wrap justify-between items-center gap-2 border-b border-slate-800">
+                  <span>submission_artifact ({candidate.name})</span>
+                  <span className="text-emerald-400">Stored Application Snapshot</span>
+                </div>
+                <pre className="p-3 @xl:p-4 overflow-x-auto text-[11px] leading-relaxed whitespace-pre-wrap max-w-full">
+                  {displayArtifact}
+                </pre>
               </div>
-            </div>
+            )}
           </div>
         )}
 
-        {/* Tab Content 2: CV Project Proof */}
+        {/* Tab Content 2: Application Provenance */}
         {activeTab === 'cv_project' && (
           <div className="pt-6 space-y-4 text-xs">
             <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -239,28 +285,100 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
                   <span>Application tracking ID: {candidate.applicationId || candidate.id}</span>
                 </div>
+                {candidate.assessmentId && (
+                  <div className="flex items-center gap-2">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Assessment ID: {candidate.assessmentId}</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Tab Content 3: Ethical Integrity Audit */}
+        {/* Tab Content 3: Honest Verification Integrity Summary */}
         {activeTab === 'session' && (
           <div className="pt-6 space-y-4 text-xs">
-            <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl">
-              <h4 className="font-bold text-emerald-950 text-sm mb-1 flex items-center gap-1.5">
+            <div className="p-4 bg-emerald-50/70 border border-emerald-200 rounded-xl space-y-2">
+              <h4 className="font-bold text-emerald-950 text-sm flex items-center gap-1.5">
                 <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                Session Integrity Report: 100% NOMINAL
+                Assessment Record Integrity
               </h4>
-              <p className="text-emerald-800 leading-relaxed">
+              <p className="text-emerald-900 leading-relaxed">
                 {candidate.integritySignals}
               </p>
-              <div className="mt-3 text-[11px] text-emerald-900 font-mono space-y-1">
-                <div>• Candidate consent verified prior to assessment launch</div>
-                <div>• Average typing velocity: 68 words/minute (Uniform cadence)</div>
-                <div>• Window focus maintained throughout the 35-minute duration</div>
-                <div>• 0 Suspicious script injection or clipboard surge flags</div>
+              <div className="text-[11px] text-emerald-900 font-mono space-y-1">
+                <div>• Assessment record linked via authenticated Firebase ID token</div>
+                <div>
+                  • Server HMAC signature:{' '}
+                  {evidence
+                    ? evidence.signatureVerified
+                      ? 'VERIFIED'
+                      : 'NOT VERIFIED'
+                    : 'Not loaded'}
+                </div>
+                <div>
+                  • Evaluation engine:{' '}
+                  {evidence?.evaluation?.evaluationSource || candidate.evaluationSource || 'Not evaluated yet'}
+                </div>
+                <div>
+                  • Automated behavioral telemetry (typing cadence/gaze) is not collected in this version.
+                </div>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Proctoring & Integrity Violations Card */}
+        {evidence?.violations && evidence.violations.violationCount > 0 && (
+          <div
+            className={`mt-6 p-4 rounded-xl border space-y-3 ${
+              evidence.violations.permanentlyLocked
+                ? 'bg-rose-50 border-rose-300'
+                : 'bg-amber-50 border-amber-300'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldAlert
+                  className={`w-4 h-4 ${
+                    evidence.violations.permanentlyLocked ? 'text-rose-600' : 'text-amber-600'
+                  }`}
+                />
+                <span className="text-xs font-extrabold text-slate-900">
+                  Full-Screen / Integrity Violations ({evidence.violations.violationCount}/3)
+                </span>
+              </div>
+              <span
+                className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
+                  evidence.violations.permanentlyLocked
+                    ? 'bg-rose-200 text-rose-900'
+                    : evidence.violations.violationCount === 2
+                    ? 'bg-amber-200 text-amber-900'
+                    : 'bg-amber-100 text-amber-800'
+                }`}
+              >
+                {evidence.violations.permanentlyLocked
+                  ? 'Permanently Locked'
+                  : evidence.violations.violationCount === 2
+                  ? '5-Min Timeout Triggered'
+                  : '2-Min Timeout Triggered'}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {evidence.violations.events.map((ev, idx) => (
+                <div
+                  key={idx}
+                  className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-white/80 rounded-lg px-3 py-2 border border-slate-200/70"
+                >
+                  <span className="font-semibold text-slate-800">
+                    Strike {ev.strike}: {ev.reason}
+                  </span>
+                  <span className="font-mono text-slate-500">
+                    {ev.timeoutLabel} · {new Date(ev.occurredAtIso).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         )}

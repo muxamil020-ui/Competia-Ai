@@ -21,12 +21,30 @@ export interface ScreenMetadata {
 
 export type SkillStatus = 'CLAIMED' | 'TESTED' | 'VERIFIED' | 'REVIEW_REQUIRED';
 
+export type SkillProficiency = 'Beginner' | 'Intermediate' | 'Advanced' | 'Expert';
+
+export type SkillCategory =
+  | 'technical'
+  | 'framework'
+  | 'problem_solving'
+  | 'database'
+  | 'business'
+  | 'hospitality'
+  | 'security'
+  | 'communication'
+  | 'leadership'
+  | 'analytics'
+  | 'general';
+
 export interface SkillItem {
   id: string;
   name: string;
-  category: 'technical' | 'framework' | 'problem_solving' | 'database';
+  category: SkillCategory;
   status: SkillStatus;
   confidence: 'High' | 'Medium' | 'Low';
+  proficiency?: SkillProficiency;
+  experienceDuration?: string;
+  description?: string;
   score?: number;
   evidenceSource?: string;
   extractionConfidence?: number;
@@ -97,6 +115,7 @@ export interface JobListing {
   type: string;
   salaryRange: string;
   department: string;
+  industry?: string;
   description: string;
   requiredSkills: { name: string; priority: 'Critical' | 'High' | 'Medium'; rationale?: string }[];
   responsibilities: string[];
@@ -111,6 +130,7 @@ export interface DraftJobVacancy {
   title: string;
   company: string;
   department: string;
+  industry?: string;
   location: string;
   type: string;
   salaryRange: string;
@@ -150,6 +170,10 @@ export interface ApplicationRecord {
   candidateName?: string;
   appliedDate: string;
   status: ApplicationStatus;
+  assessmentId?: string;
+  submissionId?: string;
+  evaluationId?: string;
+  evaluationSource?: string;
   assessmentScore?: number;
   confidenceScore?: number;
   submittedCode?: string;
@@ -163,6 +187,10 @@ export interface ApplicantCandidate {
   id: string;
   applicationId?: string;
   ownerId?: string;
+  assessmentId?: string;
+  submissionId?: string;
+  evaluationId?: string;
+  evaluationSource?: string;
   name: string;
   avatar: string;
   email: string;
@@ -197,7 +225,7 @@ export interface AssessmentTask {
 }
 
 export interface AssessmentEvaluationResult {
-  taskId: number;
+  taskId: number | string;
   taskTitle: string;
   skillTested: string;
   submittedCode: string;
@@ -214,6 +242,163 @@ export interface AssessmentEvaluationResult {
   improvements: string[];
   evaluationSummary: string;
   evaluatedAt: string;
+  assessmentId?: string;
+  submissionId?: string;
+  evaluationId?: string;
+  evaluationSource?: string;
+  executionStatus?: CodeExecutionStatus;
+  executionNote?: string;
+  competencyScores?: CompetencyScoreItem[];
+  recommendations?: string[];
+  signatureVerified?: boolean;
+  employerNotified?: boolean;
+}
+
+export type DynamicTaskType =
+  | 'coding'
+  | 'sql_query'
+  | 'debugging'
+  | 'case_study'
+  | 'scenario'
+  | 'written_response'
+  | 'incident_report'
+  | 'data_analysis';
+
+export interface CompetencyWeight {
+  competency: string;
+  weight: number;
+  targetProficiency: SkillProficiency;
+}
+
+export interface DynamicAssessmentTask {
+  id: string;
+  order: number;
+  title: string;
+  taskType: DynamicTaskType;
+  targetSkill: string;
+  proficiencyLevel: SkillProficiency;
+  estimatedMinutes: number;
+  language?: string;
+  workplaceContext: string;
+  prompt: string;
+  starterContent: string;
+  expectedDeliverables: string[];
+  evaluationCriteria: string[];
+  weight: number;
+}
+
+export interface GeneratedAssessment {
+  id: string;
+  candidateId: string;
+  employerOwnerId?: string;
+  jobId: string;
+  jobTitle: string;
+  company: string;
+  title: string;
+  industry: string;
+  difficulty: SkillProficiency;
+  estimatedDurationMinutes: number;
+  instructions: string;
+  realWorldScenario: string;
+  requiredCompetencies: string[];
+  competencyWeights: CompetencyWeight[];
+  expectedDeliverables: string[];
+  submissionRequirements: string[];
+  tasks: DynamicAssessmentTask[];
+  status: 'generated' | 'in_progress' | 'submitted' | 'evaluated';
+  model: string;
+  createdAtIso: string;
+  expiresAtIso: string;
+  integritySignature?: string;
+}
+
+export type CodeExecutionStatus =
+  | 'not_applicable'
+  | 'sandbox_not_configured'
+  | 'executed'
+  | 'execution_failed';
+
+export interface CodeExecutionResult {
+  taskId: string;
+  language: string;
+  status: CodeExecutionStatus;
+  stdout?: string;
+  stderr?: string;
+  exitCode?: number | null;
+  note: string;
+}
+
+export interface CompetencyScoreItem {
+  competency: string;
+  score: number;
+  weight: number;
+  reason: string;
+}
+
+export interface AssessmentTaskSubmission {
+  taskId: string;
+  taskTitle: string;
+  taskType: DynamicTaskType;
+  targetSkill: string;
+  responseText: string;
+}
+
+export interface AssessmentSubmissionRecord {
+  id: string;
+  assessmentId: string;
+  candidateId: string;
+  employerOwnerId?: string;
+  jobId: string;
+  responses: AssessmentTaskSubmission[];
+  submittedAtIso: string;
+}
+
+export interface AssessmentEvaluationRecord {
+  id: string;
+  assessmentId: string;
+  submissionId: string;
+  candidateId: string;
+  employerOwnerId?: string;
+  jobId: string;
+  overallScore: number;
+  passed: boolean;
+  competencyScores: CompetencyScoreItem[];
+  dimensions: {
+    problemSolving: number;
+    technicalSkill: number;
+    practicalApplication: number;
+    consistencyEdgeCases: number;
+  };
+  strengths: string[];
+  weaknesses: string[];
+  recommendations: string[];
+  evaluationSummary: string;
+  evaluationSource: 'gemini';
+  model: string;
+  executionStatus: CodeExecutionStatus;
+  executionResults: CodeExecutionResult[];
+  evaluatedAtIso: string;
+  integritySignature?: string;
+}
+
+export interface AssessmentViolationEvent {
+  strike: number;
+  reason: string;
+  timeoutLabel: string;
+  occurredAtIso: string;
+}
+
+export interface AssessmentViolationState {
+  assessmentId: string;
+  candidateId: string;
+  employerOwnerId?: string;
+  jobId: string;
+  jobTitle?: string;
+  candidateName?: string;
+  violationCount: number;
+  lockedUntilMs: number;
+  permanentlyLocked: boolean;
+  events: AssessmentViolationEvent[];
 }
 
 export interface PassportRecord {

@@ -340,6 +340,10 @@
           "type": "string",
           "maxLength": 120
         },
+        "industry": {
+          "type": "string",
+          "maxLength": 120
+        },
         "description": {
           "type": "string",
           "maxLength": 4000
@@ -430,6 +434,22 @@
             "Withdrawn",
             "Closed"
           ]
+        },
+        "assessmentId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "submissionId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "evaluationId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "evaluationSource": {
+          "type": "string",
+          "maxLength": 64
         },
         "assessmentScore": {
           "type": "number"
@@ -637,6 +657,119 @@
         }
       },
       "required": ["ownerId", "companyName", "planTier", "amountPkr", "creditsAdded", "paymentMethod", "referenceCode", "status", "createdAt", "updatedAt"]
+    },
+    "DynamicAssessment": {
+      "title": "DynamicAssessment",
+      "description": "Personalized Gemini-generated practical workplace assessment bound to a single candidate and job application.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employerOwnerId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "jobTitle": { "type": "string", "maxLength": 160 },
+        "company": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "industry": { "type": "string", "maxLength": 120 },
+        "difficulty": { "type": "string", "enum": ["Beginner", "Intermediate", "Advanced", "Expert"] },
+        "estimatedDurationMinutes": { "type": "number" },
+        "instructions": { "type": "string", "maxLength": 1500 },
+        "realWorldScenario": { "type": "string", "maxLength": 2000 },
+        "requiredCompetencies": { "type": "array", "maxLength": 12 },
+        "competencyWeights": { "type": "array", "maxLength": 10 },
+        "expectedDeliverables": { "type": "array", "maxLength": 12 },
+        "submissionRequirements": { "type": "array", "maxLength": 10 },
+        "tasks": { "type": "array", "maxLength": 6 },
+        "status": { "type": "string", "enum": ["generated", "in_progress", "submitted", "evaluated"] },
+        "model": { "type": "string", "maxLength": 64 },
+        "createdAtIso": { "type": "string", "maxLength": 64 },
+        "expiresAtIso": { "type": "string", "maxLength": 64 },
+        "integritySignature": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "candidateId", "jobId", "title", "industry", "difficulty", "estimatedDurationMinutes", "tasks", "status", "createdAt", "updatedAt"]
+    },
+    "AssessmentSecret": {
+      "title": "AssessmentSecret",
+      "description": "AES-256-GCM encrypted confidential rubric envelope associated with a generated assessment.",
+      "type": "object",
+      "properties": {
+        "assessmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employerOwnerId": { "type": "string", "maxLength": 128 },
+        "rubricEnvelope": { "type": "string", "maxLength": 16000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assessmentId", "candidateId", "rubricEnvelope", "createdAt", "updatedAt"]
+    },
+    "AssessmentSubmission": {
+      "title": "AssessmentSubmission",
+      "description": "Candidate multi-task responses submitted for a generated assessment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assessmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employerOwnerId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "responses": { "type": "array", "maxLength": 6 },
+        "submittedAtIso": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assessmentId", "candidateId", "jobId", "responses", "submittedAtIso", "createdAt", "updatedAt"]
+    },
+    "AssessmentEvaluation": {
+      "title": "AssessmentEvaluation",
+      "description": "Rubric-driven Gemini evaluation outcome with competency scores, strengths, weaknesses, and execution status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assessmentId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submissionId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "employerOwnerId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "overallScore": { "type": "number" },
+        "passed": { "type": "boolean" },
+        "competencyScores": { "type": "array", "maxLength": 12 },
+        "dimensions": { "type": "object" },
+        "strengths": { "type": "array", "maxLength": 10 },
+        "weaknesses": { "type": "array", "maxLength": 10 },
+        "recommendations": { "type": "array", "maxLength": 10 },
+        "evaluationSummary": { "type": "string", "maxLength": 2000 },
+        "evaluationSource": { "type": "string", "enum": ["gemini"] },
+        "model": { "type": "string", "maxLength": 64 },
+        "executionStatus": { "type": "string", "enum": ["not_applicable", "sandbox_not_configured", "executed", "execution_failed"] },
+        "executionResults": { "type": "array", "maxLength": 6 },
+        "evaluatedAtIso": { "type": "string", "maxLength": 64 },
+        "integritySignature": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "assessmentId", "submissionId", "candidateId", "jobId", "overallScore", "passed", "competencyScores", "evaluationSource", "evaluatedAtIso", "createdAt", "updatedAt"]
+    },
+    "AssessmentViolation": {
+      "title": "AssessmentViolation",
+      "description": "Persistent assessment proctoring and fullscreen-exit violation tracker enforcing 2m -> 5m -> permanent lockout.",
+      "type": "object",
+      "properties": {
+        "assessmentId": { "type": "string", "maxLength": 128 },
+        "candidateId": { "type": "string", "maxLength": 128 },
+        "employerOwnerId": { "type": "string", "maxLength": 128 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "jobTitle": { "type": "string", "maxLength": 160 },
+        "candidateName": { "type": "string", "maxLength": 120 },
+        "violationCount": { "type": "number" },
+        "lockedUntilMs": { "type": "number" },
+        "permanentlyLocked": { "type": "boolean" },
+        "events": { "type": "array", "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["assessmentId", "candidateId", "jobId", "violationCount", "lockedUntilMs", "permanentlyLocked", "events", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -671,6 +804,26 @@
     "/applications/{applicationId}": {
       "schema": { "$ref": "#/entities/JobApplication" },
       "description": "Candidate job applications, practical assessment evaluations, and employer hiring actions."
+    },
+    "/assessments/{assessmentId}": {
+      "schema": { "$ref": "#/entities/DynamicAssessment" },
+      "description": "Candidate-assigned Gemini-generated practical workplace assessments."
+    },
+    "/assessmentSecrets/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentSecret" },
+      "description": "AES-256-GCM encrypted confidential rubric envelope (no list access)."
+    },
+    "/assessmentSubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/AssessmentSubmission" },
+      "description": "Immutable candidate submissions containing all task responses."
+    },
+    "/assessmentEvaluations/{evaluationId}": {
+      "schema": { "$ref": "#/entities/AssessmentEvaluation" },
+      "description": "Signed rubric-driven Gemini evaluation records."
+    },
+    "/assessmentViolations/{assessmentId}": {
+      "schema": { "$ref": "#/entities/AssessmentViolation" },
+      "description": "Persistent fullscreen/back-navigation violation history and lockout state."
     },
     "/assessmentRules/{ruleId}": {
       "schema": { "$ref": "#/entities/AssessmentRule" },

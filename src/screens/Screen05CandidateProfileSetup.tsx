@@ -6,22 +6,38 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import { ScreenId, CandidateProfile } from '../types';
+import { ScreenId, CandidateProfile, SkillItem, SkillProficiency, SkillCategory } from '../types';
+
+const PROFICIENCY_LEVELS: SkillProficiency[] = ['Beginner', 'Intermediate', 'Advanced', 'Expert'];
+
+const PROFICIENCY_BADGE_CLASSES: Record<SkillProficiency, string> = {
+  Beginner: 'bg-slate-100 text-slate-700 border-slate-200',
+  Intermediate: 'bg-blue-50 text-blue-700 border-blue-200',
+  Advanced: 'bg-indigo-50 text-indigo-700 border-indigo-200',
+  Expert: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+};
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
   candidateProfile: CandidateProfile;
   setCandidateProfile: React.Dispatch<React.SetStateAction<CandidateProfile>>;
-  onSaveProfile?: (profile: CandidateProfile) => Promise<void> | void;
+  skills?: SkillItem[];
+  setSkills?: React.Dispatch<React.SetStateAction<SkillItem[]>>;
+  onSaveProfile?: (profile: CandidateProfile, skills?: SkillItem[]) => Promise<void> | void;
 }
 
 export const Screen05CandidateProfileSetup: React.FC<ScreenProps> = ({
   onNavigate,
   candidateProfile,
   setCandidateProfile,
+  skills = [],
+  setSkills,
   onSaveProfile,
 }) => {
   const [newSkill, setNewSkill] = useState('');
+  const [newProficiency, setNewProficiency] = useState<SkillProficiency>('Intermediate');
+  const [newDuration, setNewDuration] = useState('');
+  const [newDescription, setNewDescription] = useState('');
   const [saving, setSaving] = useState(false);
 
   const initials = (candidateProfile.fullName || 'MA')
@@ -32,14 +48,85 @@ export const Screen05CandidateProfileSetup: React.FC<ScreenProps> = ({
     .slice(0, 2)
     .toUpperCase();
 
+  const inferCategory = (name: string): SkillCategory => {
+    const n = name.toLowerCase();
+    if (/sql|postgres|mysql|mongo|database|oracle/.test(n)) return 'database';
+    if (/react|vue|angular|next|django|fastapi|flask|spring|express/.test(n)) return 'framework';
+    if (/communication|english|writing|negotiation|presentation|customer/.test(n)) return 'communication';
+    if (/lead|manage|team|supervis|hr|talent/.test(n)) return 'leadership';
+    if (/hotel|hospitality|guest|front desk|housekeeping|food/.test(n)) return 'hospitality';
+    if (/security|patrol|incident|safety|surveillance|access/.test(n)) return 'security';
+    if (/excel|analysis|analytics|business|finance|accounting|power bi|tableau|bba/.test(n)) return 'business';
+    if (/problem|algorithm|logic|troubleshoot/.test(n)) return 'problem_solving';
+    return 'technical';
+  };
+
   const handleAddSkill = () => {
-    if (newSkill.trim() && !candidateProfile.technicalSkills.includes(newSkill.trim())) {
+    const trimmed = newSkill.trim();
+    if (!trimmed) return;
+
+    if (!candidateProfile.technicalSkills.some((s) => s.toLowerCase() === trimmed.toLowerCase())) {
       setCandidateProfile((prev) => ({
         ...prev,
-        technicalSkills: [...prev.technicalSkills, newSkill.trim()],
+        technicalSkills: [...prev.technicalSkills, trimmed],
       }));
-      setNewSkill('');
     }
+
+    if (setSkills) {
+      setSkills((prev) => {
+        const existsIdx = prev.findIndex((s) => s.name.toLowerCase() === trimmed.toLowerCase());
+        if (existsIdx >= 0) {
+          const next = [...prev];
+          next[existsIdx] = {
+            ...next[existsIdx],
+            proficiency: newProficiency,
+            ...(newDuration.trim() ? { experienceDuration: newDuration.trim() } : {}),
+            ...(newDescription.trim() ? { description: newDescription.trim() } : {}),
+          };
+          return next;
+        }
+        const added: SkillItem = {
+          id: `sk-${Date.now()}`,
+          name: trimmed,
+          category: inferCategory(trimmed),
+          status: 'CLAIMED',
+          confidence: 'Low',
+          proficiency: newProficiency,
+          ...(newDuration.trim() ? { experienceDuration: newDuration.trim() } : {}),
+          ...(newDescription.trim() ? { description: newDescription.trim() } : {}),
+          sourceFromCv: 'Added in candidate profile setup',
+        };
+        return [...prev, added];
+      });
+    }
+
+    setNewSkill('');
+    setNewDuration('');
+    setNewDescription('');
+  };
+
+  const handleUpdateSkillProficiency = (skillName: string, proficiency: SkillProficiency) => {
+    if (!setSkills) return;
+    setSkills((prev) => {
+      const idx = prev.findIndex((s) => s.name.toLowerCase() === skillName.toLowerCase());
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], proficiency };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          id: `sk-${Date.now()}`,
+          name: skillName,
+          category: inferCategory(skillName),
+          status: 'CLAIMED',
+          confidence: 'Low',
+          proficiency,
+          sourceFromCv: 'Proficiency set in candidate profile',
+        },
+      ];
+    });
   };
 
   const handleRemoveSkill = (skill: string) => {
@@ -47,13 +134,16 @@ export const Screen05CandidateProfileSetup: React.FC<ScreenProps> = ({
       ...prev,
       technicalSkills: prev.technicalSkills.filter((s) => s !== skill),
     }));
+    if (setSkills) {
+      setSkills((prev) => prev.filter((s) => s.name.toLowerCase() !== skill.toLowerCase()));
+    }
   };
 
   const handleContinue = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     try {
-      await onSaveProfile?.(candidateProfile);
+      await onSaveProfile?.(candidateProfile, skills);
     } finally {
       setSaving(false);
     }
@@ -235,34 +325,64 @@ export const Screen05CandidateProfileSetup: React.FC<ScreenProps> = ({
             </div>
           </div>
 
-          {/* Self-Reported Technical Skills */}
+          {/* Candidate Skills & Proficiency */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <label className="block text-xs font-semibold text-slate-700">
-                Self-Reported Technical Skills (To Be Tested &amp; Verified)
+                Skills &amp; Proficiency Levels (Personalizes Your Real-World AI Assessment)
               </label>
               <span className="text-[11px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded border border-amber-200">
-                Claimed Status Until Assessed
+                Claimed Until Assessed
               </span>
             </div>
-            <div className="flex flex-wrap gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl mb-3">
-              {candidateProfile.technicalSkills.map((skill) => (
-                <span
-                  key={skill}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-800 shadow-2xs"
-                >
-                  <span>{skill}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSkill(skill)}
-                    className="text-slate-400 hover:text-rose-600"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+            <div className="space-y-2 p-3 bg-slate-50 border border-slate-200 rounded-xl mb-3">
+              {candidateProfile.technicalSkills.length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No skills added yet. Add skills below (e.g. Python, SQL, Communication, Excel, Hotel Operations, Security Management).
+                </p>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {candidateProfile.technicalSkills.map((skill) => {
+                    const meta = skills.find((s) => s.name.toLowerCase() === skill.toLowerCase());
+                    const level: SkillProficiency = meta?.proficiency || 'Intermediate';
+                    return (
+                      <div
+                        key={skill}
+                        className="inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-xs font-medium text-slate-800 shadow-2xs"
+                      >
+                        <span className="font-semibold">{skill}</span>
+                        <select
+                          aria-label={`${skill} proficiency`}
+                          value={level}
+                          onChange={(e) =>
+                            handleUpdateSkillProficiency(skill, e.target.value as SkillProficiency)
+                          }
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded border cursor-pointer focus:outline-hidden ${PROFICIENCY_BADGE_CLASSES[level]}`}
+                        >
+                          {PROFICIENCY_LEVELS.map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              {lvl}
+                            </option>
+                          ))}
+                        </select>
+                        {meta?.experienceDuration && (
+                          <span className="text-[10px] text-slate-500">({meta.experienceDuration})</span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSkill(skill)}
+                          className="text-slate-400 hover:text-rose-600"
+                          title={`Remove ${skill}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-            <div className="flex flex-col @lg:flex-row gap-2">
+            <div className="grid grid-cols-1 @lg:grid-cols-12 gap-2">
               <input
                 type="text"
                 value={newSkill}
@@ -273,13 +393,38 @@ export const Screen05CandidateProfileSetup: React.FC<ScreenProps> = ({
                     handleAddSkill();
                   }
                 }}
-                placeholder="Type additional skill (e.g. FastAPI, PostgreSQL, Kubernetes)"
-                className="flex-1 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+                placeholder="Skill name (e.g. Python, Customer Service, Excel)"
+                className="@lg:col-span-4 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <select
+                value={newProficiency}
+                onChange={(e) => setNewProficiency(e.target.value as SkillProficiency)}
+                className="@lg:col-span-2 px-2.5 py-2 text-xs border border-slate-300 rounded-lg bg-white font-semibold text-slate-700"
+              >
+                {PROFICIENCY_LEVELS.map((lvl) => (
+                  <option key={lvl} value={lvl}>
+                    {lvl}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={newDuration}
+                onChange={(e) => setNewDuration(e.target.value)}
+                placeholder="Duration (optional, e.g. 2 yrs)"
+                className="@lg:col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
+              />
+              <input
+                type="text"
+                value={newDescription}
+                onChange={(e) => setNewDescription(e.target.value)}
+                placeholder="Notes (optional)"
+                className="@lg:col-span-2 px-3 py-2 text-xs border border-slate-300 rounded-lg"
               />
               <button
                 type="button"
                 onClick={handleAddSkill}
-                className="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1 shrink-0"
+                className="@lg:col-span-2 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold rounded-lg flex items-center justify-center gap-1 shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Add Skill

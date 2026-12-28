@@ -17,6 +17,13 @@ const CATEGORY_LABELS: Record<SkillItem['category'], string> = {
   framework: 'Framework & Architecture',
   problem_solving: 'Problem Solving & Algorithms',
   database: 'Data & Storage',
+  business: 'Business & Operations',
+  hospitality: 'Hospitality & Guest Services',
+  security: 'Security & Compliance',
+  communication: 'Communication & Stakeholder Skills',
+  leadership: 'Leadership & Team Management',
+  analytics: 'Analytics & Reporting',
+  general: 'General Professional Skill',
 };
 
 export const Screen18SkillHistory: React.FC<ScreenProps> = ({

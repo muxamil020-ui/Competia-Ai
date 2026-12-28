@@ -187,21 +187,9 @@ export const Screen04ForgotPassword: React.FC<ScreenProps> = ({ onNavigate }) =>
               If an account exists for <span className="font-semibold text-slate-800">{otpChallenge.maskedTarget}</span>, a 6-digit OTP has been issued.
             </p>
 
-            {!otpChallenge.emailSent && otpChallenge.relayCode && (
-              <div className="mb-4 p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
-                <div className="font-bold">Built-In 2FA Verification Code</div>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-[11px] font-semibold">Verification Code:</span>
-                  <button
-                    type="button"
-                    onClick={() => setOtp(otpChallenge.relayCode!.split(''))}
-                    className="font-mono font-black text-sm tracking-widest px-2.5 py-1 rounded bg-white border border-blue-300 text-blue-800 hover:bg-blue-100"
-                  >
-                    {otpChallenge.relayCode}
-                  </button>
-                </div>
-              </div>
-            )}
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
+              A 6-digit single-use verification code was sent to your Gmail/email inbox (check Spam or Promotions if it does not appear within 30s). Expires in 10 minutes.
+            </div>
 
             <form onSubmit={handleVerifyAndDispatchFirebaseReset} className="space-y-6">
               <div className="grid grid-cols-6 gap-1.5 @lg:gap-2">

@@ -139,6 +139,9 @@ export const Screen06CvUpload: React.FC<ScreenProps> = ({
           category: item.category,
           status: 'CLAIMED',
           confidence: item.extractionConfidence >= 90 ? 'Medium' : 'Low',
+          proficiency: prev?.proficiency || 'Intermediate',
+          ...(prev?.experienceDuration ? { experienceDuration: prev.experienceDuration } : {}),
+          ...(prev?.description ? { description: prev.description } : {}),
           extractionConfidence: item.extractionConfidence,
           sourceFromCv: item.sourceFromCv,
         };

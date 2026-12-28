@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   Lock,
@@ -9,26 +9,16 @@ import {
   ArrowRight,
   AlertCircle,
   Loader2,
-  KeyRound,
-  RefreshCw,
   User,
   Briefcase,
 } from 'lucide-react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { ScreenId } from '../types';
-import {
-  formatFirebaseAuthError,
-  sendOtpChallenge,
-  verifyOtpChallenge,
-  OtpDispatchResponse,
-} from '../services/competiaService';
+import { formatFirebaseAuthError } from '../services/competiaService';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
   onRoleChange: (role: 'candidate' | 'employer' | 'admin') => void;
-  firebaseUser?: FirebaseUser | null;
-  otpVerified?: boolean;
-  activeRole?: 'candidate' | 'employer' | 'admin';
   onSignInGoogle: (role: 'candidate' | 'employer') => Promise<{
     user: FirebaseUser;
     resolvedRole: 'candidate' | 'employer' | 'admin';
@@ -37,24 +27,19 @@ interface ScreenProps {
     user: FirebaseUser;
     resolvedRole: 'candidate' | 'employer' | 'admin';
   }>;
-  onCompleteOtpVerification: (
+  onCompleteSignIn: (
     user: FirebaseUser,
     role: 'candidate' | 'employer' | 'admin',
     targetScreen?: ScreenId
   ) => Promise<void>;
-  onSignOut?: () => Promise<void> | void;
 }
 
 export const Screen02Login: React.FC<ScreenProps> = ({
   onNavigate,
   onRoleChange,
-  firebaseUser,
-  otpVerified,
-  activeRole = 'candidate',
   onSignInGoogle,
   onSignInEmailPassword,
-  onCompleteOtpVerification,
-  onSignOut,
+  onCompleteSignIn,
 }) => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -64,104 +49,15 @@ export const Screen02Login: React.FC<ScreenProps> = ({
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  // Post-login 2FA OTP challenge state
-  const [pendingUser, setPendingUser] = useState<FirebaseUser | null>(null);
-  const [pendingRole, setPendingRole] = useState<'candidate' | 'employer' | 'admin'>('candidate');
-  const [otpChallenge, setOtpChallenge] = useState<OtpDispatchResponse | null>(null);
-  const [otpDigits, setOtpDigits] = useState<string[]>(['', '', '', '', '', '']);
-  const [cooldown, setCooldown] = useState(0);
-  const [isSendingOtp, setIsSendingOtp] = useState(false);
-  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
-
-  const autoDispatchedUidRef = useRef<string | null>(null);
-  const inFlightDispatchRef = useRef(false);
-
-  useEffect(() => {
-    if (cooldown <= 0) return;
-    const timer = setInterval(() => {
-      setCooldown((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [cooldown]);
-
-  const initiatePostLoginOtp = useCallback(
-    async (user: FirebaseUser, role: 'candidate' | 'employer' | 'admin') => {
-      const targetEmail = (user.email || email).trim();
-      if (!targetEmail) {
-        throw new Error('Authenticated account does not expose an email address for OTP.');
-      }
-      inFlightDispatchRef.current = true;
-      autoDispatchedUidRef.current = user.uid;
-      setPendingUser(user);
-      setPendingRole(role);
-      setIsSendingOtp(true);
-      try {
-        const challenge = await sendOtpChallenge({
-          email: targetEmail,
-          purpose: 'login',
-          fullName: user.displayName || undefined,
-          isResend: false,
-        });
-        setOtpChallenge(challenge);
-        setOtpDigits(['', '', '', '', '', '']);
-        setCooldown(challenge.cooldownSeconds || 60);
-      } catch (err) {
-        autoDispatchedUidRef.current = null;
-        throw err;
-      } finally {
-        inFlightDispatchRef.current = false;
-        setIsSendingOtp(false);
-      }
-    },
-    [email]
-  );
-
-  // If Firebase session exists (e.g. reload or returning unverified employer/candidate), auto-dispatch OTP cleanly
-  useEffect(() => {
-    if (!firebaseUser || otpVerified || !firebaseUser.email) {
-      if (!firebaseUser) {
-        autoDispatchedUidRef.current = null;
-      }
-      return;
-    }
-
-    setPendingUser((prev) => prev || firebaseUser);
-    setPendingRole(activeRole);
-
-    if (
-      !otpChallenge &&
-      !inFlightDispatchRef.current &&
-      autoDispatchedUidRef.current !== firebaseUser.uid
-    ) {
-      void initiatePostLoginOtp(firebaseUser, activeRole).catch((err) => {
-        setAuthError(
-          err instanceof Error ? err.message : 'Unable to send OTP verification code.'
-        );
-      });
-    }
-  }, [firebaseUser, otpVerified, activeRole, otpChallenge, initiatePostLoginOtp]);
-
-  const handleSendPendingOtp = async () => {
-    if (!pendingUser) return;
-    setAuthError(null);
-    try {
-      await initiatePostLoginOtp(pendingUser, pendingRole);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to send OTP verification code.');
-    }
-  };
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
     setIsLoading(true);
-    inFlightDispatchRef.current = true;
     try {
       const { user, resolvedRole } = await onSignInEmailPassword(email, password);
       onRoleChange(resolvedRole);
-      await initiatePostLoginOtp(user, resolvedRole);
+      await onCompleteSignIn(user, resolvedRole);
     } catch (err) {
-      inFlightDispatchRef.current = false;
       setAuthError(formatFirebaseAuthError(err));
     } finally {
       setIsLoading(false);
@@ -171,235 +67,16 @@ export const Screen02Login: React.FC<ScreenProps> = ({
   const handleGoogleSignIn = async () => {
     setAuthError(null);
     setIsGoogleLoading(true);
-    inFlightDispatchRef.current = true;
     try {
       const { user, resolvedRole } = await onSignInGoogle(loginPortalMode);
       onRoleChange(resolvedRole);
-      await initiatePostLoginOtp(user, resolvedRole);
+      await onCompleteSignIn(user, resolvedRole);
     } catch (err) {
-      inFlightDispatchRef.current = false;
       setAuthError(formatFirebaseAuthError(err));
     } finally {
       setIsGoogleLoading(false);
     }
   };
-
-  const handleResendOtp = async () => {
-    const targetEmail = (pendingUser?.email || email).trim();
-    if (!targetEmail || cooldown > 0 || isSendingOtp) return;
-    setAuthError(null);
-    setIsSendingOtp(true);
-    try {
-      const challenge = await sendOtpChallenge({
-        email: targetEmail,
-        purpose: 'login',
-        fullName: pendingUser?.displayName || undefined,
-        isResend: true,
-      });
-      setOtpChallenge(challenge);
-      setOtpDigits(['', '', '', '', '', '']);
-      setCooldown(challenge.cooldownSeconds || 60);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Unable to resend OTP code.');
-    } finally {
-      setIsSendingOtp(false);
-    }
-  };
-
-  const handleVerifyOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!pendingUser || !otpChallenge) {
-      setAuthError('Please request a fresh OTP code.');
-      return;
-    }
-    const code = otpDigits.join('');
-    if (!/^\d{6}$/.test(code)) {
-      setAuthError('Please enter all 6 digits of your verification code.');
-      return;
-    }
-    setAuthError(null);
-    setIsVerifyingOtp(true);
-    try {
-      await verifyOtpChallenge({
-        challengeId: otpChallenge.challengeId,
-        email: pendingUser.email || email.trim(),
-        code,
-      });
-      await onCompleteOtpVerification(pendingUser, pendingRole);
-    } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Invalid verification code.');
-    } finally {
-      setIsVerifyingOtp(false);
-    }
-  };
-
-  const handleOtpDigitChange = (idx: number, val: string) => {
-    const clean = val.replace(/\D/g, '').slice(-1);
-    const next = [...otpDigits];
-    next[idx] = clean;
-    setOtpDigits(next);
-    if (clean && idx < 5) {
-      const nextInput = document.getElementById(`login-otp-${idx + 1}`);
-      nextInput?.focus();
-    }
-  };
-
-  // Post-Login OTP Step View
-  if (pendingUser) {
-    return (
-      <div className="flex-1 flex flex-col w-full py-4 @xl:py-10 px-2 @xl:px-4">
-        <div className="w-full max-w-md m-auto bg-white rounded-2xl border border-slate-200 shadow-xl p-5 @lg:p-8">
-          <div className="text-center mb-6">
-            <div className="inline-flex w-12 h-12 rounded-xl bg-blue-50 border border-blue-200 items-center justify-center text-blue-700 shadow-xs mb-3">
-              <KeyRound className="w-6 h-6" />
-            </div>
-            <h2 className="text-xl @lg:text-2xl font-bold text-slate-900 tracking-tight">
-              Verify Your Sign-In
-            </h2>
-            <p className="text-xs text-slate-500 mt-1">
-              Two-factor security step for{' '}
-              <span className="font-semibold text-slate-800">
-                {otpChallenge?.maskedTarget || pendingUser.email}
-              </span>
-            </p>
-          </div>
-
-          {authError && (
-            <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{authError}</span>
-            </div>
-          )}
-
-          {!otpChallenge ? (
-            <div className="space-y-4">
-              <p className="text-xs text-slate-600 text-center">
-                Your session is signed in as <strong>{pendingUser.email}</strong>. Send a 6-digit verification code to unlock your workspace.
-              </p>
-              <button
-                type="button"
-                disabled={isSendingOtp || isLoading || isGoogleLoading}
-                onClick={() => void handleSendPendingOtp()}
-                className="w-full py-2.5 px-4 bg-[#0F1E36] hover:bg-blue-950 text-white font-semibold text-sm rounded-lg shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-              >
-                {(isSendingOtp || isLoading || isGoogleLoading) && (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                )}
-                <span>
-                  {isSendingOtp || isLoading || isGoogleLoading
-                    ? 'Sending OTP...'
-                    : 'Send 6-Digit OTP Code'}
-                </span>
-                {!(isSendingOtp || isLoading || isGoogleLoading) && (
-                  <ArrowRight className="w-4 h-4" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  autoDispatchedUidRef.current = null;
-                  setPendingUser(null);
-                  setOtpChallenge(null);
-                  setAuthError(null);
-                  await onSignOut?.();
-                }}
-                className="w-full py-2 text-xs text-slate-500 hover:text-slate-800 font-medium"
-              >
-                Sign in with another account
-              </button>
-            </div>
-          ) : (
-            <form onSubmit={handleVerifyOtp} className="space-y-5">
-              {otpChallenge.emailSent ? (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900">
-                  A 6-digit single-use verification code was dispatched to your inbox. Expires in 10 minutes.
-                </div>
-              ) : (
-                otpChallenge.relayCode && (
-                  <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 space-y-1">
-                    <div className="font-bold">Built-In 2FA Verification Code</div>
-                    <p className="text-[11px] text-blue-800 leading-relaxed">
-                      {otpChallenge.deliveryNote ||
-                        "Server issued a cryptographic single-use OTP directly via Competia's built-in relay. Click the code badge to autofill."}
-                    </p>
-                    <div className="pt-1 flex items-center justify-between">
-                      <span className="text-[11px] font-semibold">Active Verification Code:</span>
-                      <button
-                        type="button"
-                        onClick={() => setOtpDigits(otpChallenge.relayCode!.split(''))}
-                        className="font-mono font-black text-sm tracking-widest px-2.5 py-1 rounded bg-white border border-blue-300 text-blue-800 hover:bg-blue-100"
-                        title="Click to enter verification code"
-                      >
-                        {otpChallenge.relayCode}
-                      </button>
-                    </div>
-                  </div>
-                )
-              )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-2">
-                  Enter 6-Digit Verification Code
-                </label>
-                <div className="grid grid-cols-6 gap-1.5 @lg:gap-2">
-                  {otpDigits.map((digit, idx) => (
-                    <input
-                      key={idx}
-                      id={`login-otp-${idx}`}
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={1}
-                      value={digit}
-                      onChange={(e) => handleOtpDigitChange(idx, e.target.value)}
-                      className="w-full h-11 @lg:h-12 text-center text-base @lg:text-lg font-mono font-bold border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-blue-500 bg-slate-50"
-                    />
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>
-                  {cooldown > 0 ? `Resend available in ${cooldown}s` : 'Code not received?'}
-                </span>
-                <button
-                  type="button"
-                  disabled={cooldown > 0 || isSendingOtp}
-                  onClick={() => void handleResendOtp()}
-                  className="text-blue-600 font-semibold hover:underline disabled:text-slate-400 disabled:no-underline inline-flex items-center gap-1"
-                >
-                  <RefreshCw className={`w-3 h-3 ${isSendingOtp ? 'animate-spin' : ''}`} />
-                  <span>{isSendingOtp ? 'Sending...' : 'Resend OTP'}</span>
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={isVerifyingOtp}
-                className="w-full py-2.5 px-4 bg-[#0F1E36] hover:bg-blue-950 text-white font-semibold text-sm rounded-lg shadow-sm transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-              >
-                {isVerifyingOtp && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isVerifyingOtp ? 'Verifying OTP...' : 'Verify & Open Workspace'}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={async () => {
-                  autoDispatchedUidRef.current = null;
-                  setPendingUser(null);
-                  setOtpChallenge(null);
-                  setAuthError(null);
-                  await onSignOut?.();
-                }}
-                className="w-full py-1.5 text-xs text-slate-500 hover:text-slate-800 font-medium"
-              >
-                Sign in with another account
-              </button>
-            </form>
-          )}
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="flex-1 flex flex-col w-full py-3 @xl:py-8 px-2 @xl:px-4">
@@ -412,7 +89,7 @@ export const Screen02Login: React.FC<ScreenProps> = ({
             Sign in to Competia AI
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Authenticate with your account credentials followed by two-factor OTP verification.
+            Sign in with your account credentials or Google to open your workspace.
           </p>
         </div>
 
@@ -546,7 +223,7 @@ export const Screen02Login: React.FC<ScreenProps> = ({
             className="w-full py-2.5 px-4 bg-[#0F1E36] hover:bg-blue-950 text-white font-semibold text-sm rounded-lg shadow-sm transition-all flex items-center justify-center gap-2 group disabled:opacity-60"
           >
             {isLoading && <Loader2 className="w-4 h-4 animate-spin" />}
-            <span>{isLoading ? 'Authenticating...' : 'Sign In & Verify OTP'}</span>
+            <span>{isLoading ? 'Signing In...' : 'Sign In'}</span>
             {!isLoading && <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />}
           </button>
         </form>
@@ -564,7 +241,7 @@ export const Screen02Login: React.FC<ScreenProps> = ({
         <div className="mt-5 p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed space-y-1">
           <div className="font-bold text-slate-800">Role-Based &amp; Admin Access</div>
           <p>
-            Candidates, Employers, and Administrators sign in here with Email &amp; Password or Google, followed by the same 2FA OTP step.
+            Candidates, Employers, and Administrators sign in directly with Email &amp; Password or Google. Use <span className="font-semibold text-slate-700">Forgot password?</span> above to receive an email OTP for password reset.
           </p>
           <p className="text-slate-500">
             Admin portal access is pre-assigned to{' '}
@@ -575,7 +252,7 @@ export const Screen02Login: React.FC<ScreenProps> = ({
 
         <div className="mt-4 pt-3 border-t border-slate-100 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-          <span>Firebase Authentication &amp; Server-Verified 2FA OTP</span>
+          <span>Firebase Authentication &amp; OTP Password Recovery</span>
         </div>
       </div>
     </div>
