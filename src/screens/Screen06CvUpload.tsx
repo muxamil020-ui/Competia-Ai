@@ -58,6 +58,10 @@ export const Screen06CvUpload: React.FC<ScreenProps> = ({
 
   const readFilePayload = (file: File) => {
     setErrorMsg(null);
+    if (file.size > 10 * 1024 * 1024) {
+      setErrorMsg('CV file is too large (max 10 MB). Please upload a smaller PDF/TXT file or paste your CV text.');
+      return;
+    }
     const sizeLabel =
       file.size >= 1024 * 1024
         ? `${(file.size / (1024 * 1024)).toFixed(1)} MB`
@@ -123,33 +127,43 @@ export const Screen06CvUpload: React.FC<ScreenProps> = ({
       );
 
       // Merge extracted skills cleanly while preserving any already verified skills
+      const rawSkills = Array.isArray(parsed?.skills) ? parsed.skills : [];
       const existingByName = new Map(skills.map((s) => [s.name.toLowerCase(), s]));
-      const nextSkills: SkillItem[] = parsed.skills.map((item, idx) => {
-        const prev = existingByName.get(item.name.toLowerCase());
-        if (prev && (prev.status === 'VERIFIED' || prev.status === 'TESTED')) {
+      const nextSkills: SkillItem[] = rawSkills
+        .filter((item) => item && typeof item.name === 'string' && item.name.trim().length > 0)
+        .map((item, idx) => {
+          const prev = existingByName.get(item.name.toLowerCase());
+          if (prev && (prev.status === 'VERIFIED' || prev.status === 'TESTED')) {
+            return {
+              ...prev,
+              extractionConfidence: item.extractionConfidence || 85,
+              sourceFromCv: item.sourceFromCv || '',
+            };
+          }
+          const validCat =
+            item.category === 'technical' ||
+            item.category === 'framework' ||
+            item.category === 'problem_solving' ||
+            item.category === 'database'
+              ? item.category
+              : 'technical';
           return {
-            ...prev,
-            extractionConfidence: item.extractionConfidence,
-            sourceFromCv: item.sourceFromCv,
+            id: prev?.id || `sk-ai-${Date.now()}-${idx}`,
+            name: item.name.trim(),
+            category: validCat,
+            status: 'CLAIMED',
+            confidence: (item.extractionConfidence || 85) >= 90 ? 'Medium' : 'Low',
+            proficiency: prev?.proficiency || 'Intermediate',
+            ...(prev?.experienceDuration ? { experienceDuration: prev.experienceDuration } : {}),
+            ...(prev?.description ? { description: prev.description } : {}),
+            extractionConfidence: item.extractionConfidence || 85,
+            sourceFromCv: item.sourceFromCv || '',
           };
-        }
-        return {
-          id: prev?.id || `sk-ai-${Date.now()}-${idx}`,
-          name: item.name,
-          category: item.category,
-          status: 'CLAIMED',
-          confidence: item.extractionConfidence >= 90 ? 'Medium' : 'Low',
-          proficiency: prev?.proficiency || 'Intermediate',
-          ...(prev?.experienceDuration ? { experienceDuration: prev.experienceDuration } : {}),
-          ...(prev?.description ? { description: prev.description } : {}),
-          extractionConfidence: item.extractionConfidence,
-          sourceFromCv: item.sourceFromCv,
-        };
-      });
+        });
 
       const updatedProfile: CandidateProfile = {
         ...candidateProfile,
-        fullName: parsed.fullName || candidateProfile.fullName,
+        fullName: parsed.fullName || candidateProfile.fullName || 'Candidate',
         city: parsed.city || candidateProfile.city,
         education: {
           university: parsed.university || candidateProfile.education.university,
@@ -159,15 +173,22 @@ export const Screen06CvUpload: React.FC<ScreenProps> = ({
         },
         experience: parsed.experienceSummary || candidateProfile.experience,
         preferredRole: parsed.preferredRole || candidateProfile.preferredRole,
-        technicalSkills: parsed.skills.map((s) => s.name),
-        extractedProjects: parsed.projects?.length ? parsed.projects : candidateProfile.extractedProjects,
+        technicalSkills: nextSkills.map((s) => s.name),
+        extractedProjects:
+          Array.isArray(parsed.projects) && parsed.projects.length > 0
+            ? parsed.projects
+            : candidateProfile.extractedProjects,
         cvFileName: selectedFile?.name || candidateProfile.cvFileName || 'Candidate_CV.pdf',
         cvFileSize: selectedFile?.size || candidateProfile.cvFileSize || '1.8 MB',
       };
 
       setCandidateProfile(updatedProfile);
       setSkills(nextSkills);
-      await onSaveWorkspace?.(updatedProfile, nextSkills);
+      try {
+        await onSaveWorkspace?.(updatedProfile, nextSkills);
+      } catch {
+        // Non-blocking: parsed CV is already loaded into state so user can review & save on Screen 7
+      }
       onNavigate(7);
     } catch (err: any) {
       setErrorMsg(err?.message || 'AI CV parsing failed. Please verify the file format or pasted CV text.');

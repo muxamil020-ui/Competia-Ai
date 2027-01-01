@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import { Loader2, ShieldAlert, LogOut } from 'lucide-react';
 import { auth } from './firebase';
@@ -24,6 +24,7 @@ import {
 import { INITIAL_JOBS } from './data/mockData';
 import {
   signInWithGoogleAccount,
+  completeGoogleRedirectSignIn,
   signInWithEmailPasswordAccount,
   registerWithEmailPasswordAccount,
   signOutAccount,
@@ -41,6 +42,7 @@ import {
   createNotificationToFirestore,
   markNotificationReadToFirestore,
   recordBillingTransactionToFirestore,
+  resetAllBillingRevenueByAdmin,
   updateUserStatusByAdmin,
   updateUserRoleAndStatusByAdmin,
   provisionUserAccountByAdmin,
@@ -66,41 +68,146 @@ import { AdminDesktopLayout } from './components/layouts/AdminDesktopLayout';
 import { CandidateBottomNav } from './components/common/CandidateBottomNav';
 import { CompanyAccessGate } from './components/common/CompanyAccessGate';
 
-// 33 Screens imports
+// Eager public entry screens for instant first paint; lazy-load the rest
 import { Screen01SplashScreen } from './screens/Screen01SplashScreen';
 import { Screen02Login } from './screens/Screen02Login';
-import { Screen03Register } from './screens/Screen03Register';
-import { Screen04ForgotPassword } from './screens/Screen04ForgotPassword';
-import { Screen05CandidateProfileSetup } from './screens/Screen05CandidateProfileSetup';
-import { Screen06CvUpload } from './screens/Screen06CvUpload';
-import { Screen07ExtractedInfoReview } from './screens/Screen07ExtractedInfoReview';
-import { Screen08CandidateDashboard } from './screens/Screen08CandidateDashboard';
-import { Screen09JobListings } from './screens/Screen09JobListings';
-import { Screen10JobDetails } from './screens/Screen10JobDetails';
-import { Screen11ApplicationSubmitted } from './screens/Screen11ApplicationSubmitted';
-import { Screen12AssessmentInstructions } from './screens/Screen12AssessmentInstructions';
-import { Screen13AssessmentScreen } from './screens/Screen13AssessmentScreen';
-import { Screen14AssessmentResult } from './screens/Screen14AssessmentResult';
-import { Screen15SkillVerificationSummary } from './screens/Screen15SkillVerificationSummary';
-import { Screen16CandidateConfidenceScore } from './screens/Screen16CandidateConfidenceScore';
-import { Screen17CompetiaPassport } from './screens/Screen17CompetiaPassport';
-import { Screen18SkillHistory } from './screens/Screen18SkillHistory';
-import { Screen19MyApplications } from './screens/Screen19MyApplications';
-import { Screen20CompanyProfileSetup } from './screens/Screen20CompanyProfileSetup';
-import { Screen21EmployerDashboard } from './screens/Screen21EmployerDashboard';
-import { Screen22CreateJobVacancy } from './screens/Screen22CreateJobVacancy';
-import { Screen23JobRequirementsReview } from './screens/Screen23JobRequirementsReview';
-import { Screen24ApplicantsList } from './screens/Screen24ApplicantsList';
-import { Screen25CandidateComparisonTable } from './screens/Screen25CandidateComparisonTable';
-import { Screen26CandidateEvidenceDetail } from './screens/Screen26CandidateEvidenceDetail';
-import { Screen27VerifyViaLinkQr } from './screens/Screen27VerifyViaLinkQr';
-import { Screen28SubscriptionBilling } from './screens/Screen28SubscriptionBilling';
-import { Screen29AdminDashboard } from './screens/Screen29AdminDashboard';
-import { Screen30UserManagement } from './screens/Screen30UserManagement';
-import { Screen31AssessmentRulesCategories } from './screens/Screen31AssessmentRulesCategories';
-import { Screen32AiPerformanceMonitoring } from './screens/Screen32AiPerformanceMonitoring';
-import { Screen33AccessControl } from './screens/Screen33AccessControl';
-import { Screen34AdminRevenue } from './screens/Screen34AdminRevenue';
+
+const Screen03Register = lazy(() =>
+  import('./screens/Screen03Register').then((m) => ({ default: m.Screen03Register }))
+);
+const Screen04ForgotPassword = lazy(() =>
+  import('./screens/Screen04ForgotPassword').then((m) => ({ default: m.Screen04ForgotPassword }))
+);
+const Screen05CandidateProfileSetup = lazy(() =>
+  import('./screens/Screen05CandidateProfileSetup').then((m) => ({
+    default: m.Screen05CandidateProfileSetup,
+  }))
+);
+const Screen06CvUpload = lazy(() =>
+  import('./screens/Screen06CvUpload').then((m) => ({ default: m.Screen06CvUpload }))
+);
+const Screen07ExtractedInfoReview = lazy(() =>
+  import('./screens/Screen07ExtractedInfoReview').then((m) => ({
+    default: m.Screen07ExtractedInfoReview,
+  }))
+);
+const Screen08CandidateDashboard = lazy(() =>
+  import('./screens/Screen08CandidateDashboard').then((m) => ({
+    default: m.Screen08CandidateDashboard,
+  }))
+);
+const Screen09JobListings = lazy(() =>
+  import('./screens/Screen09JobListings').then((m) => ({ default: m.Screen09JobListings }))
+);
+const Screen10JobDetails = lazy(() =>
+  import('./screens/Screen10JobDetails').then((m) => ({ default: m.Screen10JobDetails }))
+);
+const Screen11ApplicationSubmitted = lazy(() =>
+  import('./screens/Screen11ApplicationSubmitted').then((m) => ({
+    default: m.Screen11ApplicationSubmitted,
+  }))
+);
+const Screen12AssessmentInstructions = lazy(() =>
+  import('./screens/Screen12AssessmentInstructions').then((m) => ({
+    default: m.Screen12AssessmentInstructions,
+  }))
+);
+const Screen13AssessmentScreen = lazy(() =>
+  import('./screens/Screen13AssessmentScreen').then((m) => ({
+    default: m.Screen13AssessmentScreen,
+  }))
+);
+const Screen14AssessmentResult = lazy(() =>
+  import('./screens/Screen14AssessmentResult').then((m) => ({
+    default: m.Screen14AssessmentResult,
+  }))
+);
+const Screen15SkillVerificationSummary = lazy(() =>
+  import('./screens/Screen15SkillVerificationSummary').then((m) => ({
+    default: m.Screen15SkillVerificationSummary,
+  }))
+);
+const Screen16CandidateConfidenceScore = lazy(() =>
+  import('./screens/Screen16CandidateConfidenceScore').then((m) => ({
+    default: m.Screen16CandidateConfidenceScore,
+  }))
+);
+const Screen17CompetiaPassport = lazy(() =>
+  import('./screens/Screen17CompetiaPassport').then((m) => ({
+    default: m.Screen17CompetiaPassport,
+  }))
+);
+const Screen18SkillHistory = lazy(() =>
+  import('./screens/Screen18SkillHistory').then((m) => ({ default: m.Screen18SkillHistory }))
+);
+const Screen19MyApplications = lazy(() =>
+  import('./screens/Screen19MyApplications').then((m) => ({ default: m.Screen19MyApplications }))
+);
+const Screen20CompanyProfileSetup = lazy(() =>
+  import('./screens/Screen20CompanyProfileSetup').then((m) => ({
+    default: m.Screen20CompanyProfileSetup,
+  }))
+);
+const Screen21EmployerDashboard = lazy(() =>
+  import('./screens/Screen21EmployerDashboard').then((m) => ({
+    default: m.Screen21EmployerDashboard,
+  }))
+);
+const Screen22CreateJobVacancy = lazy(() =>
+  import('./screens/Screen22CreateJobVacancy').then((m) => ({
+    default: m.Screen22CreateJobVacancy,
+  }))
+);
+const Screen23JobRequirementsReview = lazy(() =>
+  import('./screens/Screen23JobRequirementsReview').then((m) => ({
+    default: m.Screen23JobRequirementsReview,
+  }))
+);
+const Screen24ApplicantsList = lazy(() =>
+  import('./screens/Screen24ApplicantsList').then((m) => ({ default: m.Screen24ApplicantsList }))
+);
+const Screen25CandidateComparisonTable = lazy(() =>
+  import('./screens/Screen25CandidateComparisonTable').then((m) => ({
+    default: m.Screen25CandidateComparisonTable,
+  }))
+);
+const Screen26CandidateEvidenceDetail = lazy(() =>
+  import('./screens/Screen26CandidateEvidenceDetail').then((m) => ({
+    default: m.Screen26CandidateEvidenceDetail,
+  }))
+);
+const Screen27VerifyViaLinkQr = lazy(() =>
+  import('./screens/Screen27VerifyViaLinkQr').then((m) => ({
+    default: m.Screen27VerifyViaLinkQr,
+  }))
+);
+const Screen28SubscriptionBilling = lazy(() =>
+  import('./screens/Screen28SubscriptionBilling').then((m) => ({
+    default: m.Screen28SubscriptionBilling,
+  }))
+);
+const Screen29AdminDashboard = lazy(() =>
+  import('./screens/Screen29AdminDashboard').then((m) => ({ default: m.Screen29AdminDashboard }))
+);
+const Screen30UserManagement = lazy(() =>
+  import('./screens/Screen30UserManagement').then((m) => ({ default: m.Screen30UserManagement }))
+);
+const Screen31AssessmentRulesCategories = lazy(() =>
+  import('./screens/Screen31AssessmentRulesCategories').then((m) => ({
+    default: m.Screen31AssessmentRulesCategories,
+  }))
+);
+const Screen32AiPerformanceMonitoring = lazy(() =>
+  import('./screens/Screen32AiPerformanceMonitoring').then((m) => ({
+    default: m.Screen32AiPerformanceMonitoring,
+  }))
+);
+const Screen33AccessControl = lazy(() =>
+  import('./screens/Screen33AccessControl').then((m) => ({ default: m.Screen33AccessControl }))
+);
+const Screen34AdminRevenue = lazy(() =>
+  import('./screens/Screen34AdminRevenue').then((m) => ({ default: m.Screen34AdminRevenue }))
+);
 
 const PUBLIC_SCREENS: ScreenId[] = [1, 2, 3, 4, 27];
 
@@ -342,9 +449,19 @@ export default function App() {
   const [adminCompanies, setAdminCompanies] = useState<CompanyProfile[]>([]);
 
   const isAuthenticated = Boolean(firebaseUser);
+  const firebaseUserUid = firebaseUser?.uid || null;
+  const firebaseUserRef = useRef<FirebaseUser | null>(firebaseUser);
+  useEffect(() => {
+    firebaseUserRef.current = firebaseUser;
+  }, [firebaseUser]);
   const prevUidRef = useRef<string | null>(null);
   const authMutationInFlightRef = useRef(false);
   const authEventSeqRef = useRef(0);
+  const resolvedAccessRef = useRef<{
+    uid: string;
+    role: 'candidate' | 'employer' | 'admin';
+    status: 'Active' | 'Pending Review' | 'Suspended';
+  } | null>(null);
   const currentScreenIdRef = useRef<ScreenId>(currentScreenId);
   useEffect(() => {
     currentScreenIdRef.current = currentScreenId;
@@ -388,11 +505,49 @@ export default function App() {
 
   // Firebase Auth listener & strict DB role/access hydration
   useEffect(() => {
+    void (async () => {
+      try {
+        const redirectRes = await completeGoogleRedirectSignIn();
+        if (redirectRes) {
+          const adminCapable = redirectRes.resolvedRole === 'admin';
+          if (prevUidRef.current !== redirectRes.user.uid) {
+            prevUidRef.current = redirectRes.user.uid;
+            resetDomainState(redirectRes.user);
+          }
+          resolvedAccessRef.current = {
+            uid: redirectRes.user.uid,
+            role: redirectRes.resolvedRole,
+            status: redirectRes.accountStatus,
+          };
+          authReadyRef.current = {
+            hasUser: true,
+            isAdmin: adminCapable,
+            role: redirectRes.resolvedRole,
+          };
+          const targetScreen: ScreenId = adminCapable
+            ? 29
+            : redirectRes.resolvedRole === 'employer'
+            ? 21
+            : 8;
+          setAccountStatus(redirectRes.accountStatus);
+          setIsAdminUser(adminCapable);
+          setActiveRole(redirectRes.resolvedRole);
+          setResolvedRoleUid(redirectRes.user.uid);
+          setFirebaseUser(redirectRes.user);
+          setCurrentScreenId(targetScreen);
+          setAuthInitialized(true);
+        }
+      } catch {
+        // Redirect result errors are non-fatal; auth state listener continues
+      }
+    })();
+
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       const seq = ++authEventSeqRef.current;
 
       if (!user) {
         prevUidRef.current = null;
+        resolvedAccessRef.current = null;
         authReadyRef.current = {
           hasUser: false,
           isAdmin: false,
@@ -428,6 +583,11 @@ export default function App() {
           resetDomainState(user);
         }
 
+        resolvedAccessRef.current = {
+          uid: user.uid,
+          role: effectiveRole,
+          status: access.status,
+        };
         authReadyRef.current = {
           hasUser: true,
           isAdmin: adminCapable,
@@ -524,23 +684,40 @@ export default function App() {
     }
   }, [authInitialized, isAuthenticated, firebaseUser, resolvedRoleUid, currentScreenId, activeRole]);
 
-  // Real-time Firestore onSnapshot listeners strictly scoped to the user's DB role
+  // Account access + notifications listeners keyed strictly on stable UID
   useEffect(() => {
-    if (!firebaseUser) return;
+    const userObj = firebaseUserRef.current;
+    if (!firebaseUserUid || !userObj) return;
+
+    const unsubAccess = subscribeUserAccountAccess(userObj, (access) => {
+      setAccountStatus(access.status);
+      const adminCapable = access.role === 'admin';
+      setIsAdminUser(adminCapable);
+      resolvedAccessRef.current = {
+        uid: firebaseUserUid,
+        role: access.role,
+        status: access.status,
+      };
+      authReadyRef.current.isAdmin = adminCapable;
+      authReadyRef.current.role = access.role;
+      setActiveRole(access.role);
+    });
+
+    const unsubNotifs = subscribeNotifications(firebaseUserUid, (items) => {
+      setNotifications(items);
+    });
+
+    return () => {
+      unsubAccess();
+      unsubNotifs();
+    };
+  }, [firebaseUserUid]);
+
+  // Role-scoped real-time Firestore onSnapshot listeners
+  useEffect(() => {
+    if (!firebaseUserUid) return;
 
     const unsubscribers: Array<() => void> = [];
-
-    // 0. Live User Account Role & Access Status (so Admin approval/role changes reflect immediately)
-    unsubscribers.push(
-      subscribeUserAccountAccess(firebaseUser, (access) => {
-        setAccountStatus(access.status);
-        const adminCapable = access.role === 'admin';
-        setIsAdminUser(adminCapable);
-        authReadyRef.current.isAdmin = adminCapable;
-        authReadyRef.current.role = access.role;
-        setActiveRole(access.role);
-      })
-    );
 
     // 1. Live Jobs Marketplace (for Candidate discovery & Employer own-job sync)
     if (activeRole === 'candidate' || activeRole === 'employer') {
@@ -556,27 +733,20 @@ export default function App() {
       );
     }
 
-    // 2. Live Notifications Bell stream (strictly own notifications)
-    unsubscribers.push(
-      subscribeNotifications(firebaseUser.uid, (items) => {
-        setNotifications(items);
-      })
-    );
-
-    // 3. Live Candidate Applications (strictly own applications where ownerId == uid)
+    // 2. Live Candidate Applications (strictly own applications where ownerId == uid)
     if (activeRole === 'candidate') {
       unsubscribers.push(
-        subscribeUserApplications(firebaseUser.uid, (remoteApps) => {
+        subscribeUserApplications(firebaseUserUid, (remoteApps) => {
           setApplications(remoteApps);
           setLatestApplication(remoteApps[0] || null);
         })
       );
     }
 
-    // 4. Approved Employer real-time applicant pipeline & billing ledger (strictly own records)
+    // 3. Approved Employer real-time applicant pipeline & billing ledger (strictly own records)
     if (activeRole === 'employer' && accountStatus === 'Active') {
       unsubscribers.push(
-        subscribeEmployerApplications(firebaseUser.uid, (empApps) => {
+        subscribeEmployerApplications(firebaseUserUid, (empApps) => {
           const liveApplicants = empApps.map(mapApplicationToApplicantRow);
           setApplicants(liveApplicants);
           setSelectedCandidate((curr) => {
@@ -588,13 +758,13 @@ export default function App() {
       );
 
       unsubscribers.push(
-        subscribeBillingRecords(firebaseUser.uid, (records) => {
+        subscribeBillingRecords(firebaseUserUid, (records) => {
           setBillingRecords(records);
         })
       );
     }
 
-    // 5. Admin real-time Platform Overview, Access Control Directory, Jobs, Applications & Rules
+    // 4. Admin real-time Platform Overview, Access Control Directory, Jobs, Applications & Rules
     if (activeRole === 'admin') {
       unsubscribers.push(
         subscribeAssessmentRules((remoteRules) => {
@@ -644,7 +814,7 @@ export default function App() {
     return () => {
       unsubscribers.forEach((fn) => fn());
     };
-  }, [firebaseUser, activeRole, accountStatus]);
+  }, [firebaseUserUid, activeRole, accountStatus]);
 
   // Navigation handler with strict single-role enforcement
   const handleNavigate = useCallback((id: ScreenId) => {
@@ -694,6 +864,11 @@ export default function App() {
         prevUidRef.current = res.user.uid;
         resetDomainState(res.user);
       }
+      resolvedAccessRef.current = {
+        uid: res.user.uid,
+        role: res.resolvedRole,
+        status: res.accountStatus,
+      };
       authReadyRef.current = {
         hasUser: true,
         isAdmin: adminCapable,
@@ -726,6 +901,11 @@ export default function App() {
         prevUidRef.current = res.user.uid;
         resetDomainState(res.user);
       }
+      resolvedAccessRef.current = {
+        uid: res.user.uid,
+        role: res.resolvedRole,
+        status: res.accountStatus,
+      };
       authReadyRef.current = {
         hasUser: true,
         isAdmin: adminCapable,
@@ -763,12 +943,19 @@ export default function App() {
         prevUidRef.current = user.uid;
         resetDomainState(user);
       }
+      const nextStatus: 'Active' | 'Pending Review' =
+        payload.role === 'employer' ? 'Pending Review' : 'Active';
+      resolvedAccessRef.current = {
+        uid: user.uid,
+        role: payload.role,
+        status: nextStatus,
+      };
       authReadyRef.current = {
         hasUser: true,
         isAdmin: false,
         role: payload.role,
       };
-      setAccountStatus(payload.role === 'employer' ? 'Pending Review' : 'Active');
+      setAccountStatus(nextStatus);
       setIsAdminUser(false);
       setActiveRole(payload.role);
       setResolvedRoleUid(user.uid);
@@ -785,16 +972,31 @@ export default function App() {
     role: 'candidate' | 'employer' | 'admin',
     targetScreen?: ScreenId
   ) => {
-    let resolvedAccess = { role, status: accountStatus };
-    try {
-      resolvedAccess = await resolveUserAccessFromFirestore(user);
-    } catch {
-      // Fallback to provided role if doc isn't readable yet
+    let resolvedAccess =
+      resolvedAccessRef.current && resolvedAccessRef.current.uid === user.uid
+        ? {
+            role: resolvedAccessRef.current.role,
+            status: resolvedAccessRef.current.status,
+          }
+        : null;
+
+    if (!resolvedAccess) {
+      resolvedAccess = { role, status: accountStatus };
+      try {
+        resolvedAccess = await resolveUserAccessFromFirestore(user);
+      } catch {
+        // Fallback to provided role if doc isn't readable yet
+      }
     }
 
     const effectiveRole: 'candidate' | 'employer' | 'admin' = resolvedAccess.role;
     const adminCapable = effectiveRole === 'admin';
 
+    resolvedAccessRef.current = {
+      uid: user.uid,
+      role: effectiveRole,
+      status: resolvedAccess.status,
+    };
     authReadyRef.current = {
       hasUser: true,
       isAdmin: adminCapable,
@@ -821,29 +1023,47 @@ export default function App() {
     setCurrentScreenId(nextScreen);
     window.scrollTo({ top: 0, behavior: 'smooth' });
 
-    try {
-      await markUserOtpVerifiedInFirestore(user);
-      if (effectiveRole === 'candidate') {
-        const nextProfile: CandidateProfile = {
-          ...candidateProfile,
-          fullName: user.displayName || candidateProfile.fullName,
-          email: user.email || candidateProfile.email,
-          passportId:
-            candidateProfile.passportId || `CP-PK-2026-${user.uid.slice(0, 6).toUpperCase()}`,
-        };
-        setCandidateProfile(nextProfile);
-        await saveCandidateWorkspaceToFirestore(user, nextProfile, skills, confidenceBreakdown);
-      } else if (effectiveRole === 'employer') {
-        const remoteCompany = await loadCompanyProfileFromFirestore(user);
-        if (remoteCompany) {
-          setCompanyProfile(remoteCompany);
-          setDraftJob((prev) => ({ ...prev, company: remoteCompany.companyName }));
-        } else {
-          setCompanyProfile(createEmptyCompanyProfile(user));
-        }
-      }
-    } catch {
-      // Non-blocking sync
+    // Non-blocking background sync so navigation feels instant
+    void markUserOtpVerifiedInFirestore(user).catch(() => {});
+
+    if (effectiveRole === 'candidate') {
+      void loadCandidateWorkspaceFromFirestore(user)
+        .then((remoteWorkspace) => {
+          if (remoteWorkspace?.profile) {
+            const base = createEmptyCandidateProfile(user);
+            setCandidateProfile({
+              ...base,
+              ...remoteWorkspace.profile,
+              education: {
+                ...base.education,
+                ...(remoteWorkspace.profile.education || {}),
+              },
+            });
+            setSkills(remoteWorkspace.skills || []);
+            setConfidenceBreakdown(remoteWorkspace.breakdown || createEmptyBreakdown());
+          } else {
+            const nextProfile: CandidateProfile = {
+              ...createEmptyCandidateProfile(user),
+              passportId: `CP-PK-2026-${user.uid.slice(0, 6).toUpperCase()}`,
+            };
+            setCandidateProfile(nextProfile);
+            void saveCandidateWorkspaceToFirestore(user, nextProfile, [], createEmptyBreakdown()).catch(
+              () => {}
+            );
+          }
+        })
+        .catch(() => {});
+    } else if (effectiveRole === 'employer') {
+      void loadCompanyProfileFromFirestore(user)
+        .then((remoteCompany) => {
+          if (remoteCompany) {
+            setCompanyProfile(remoteCompany);
+            setDraftJob((prev) => ({ ...prev, company: remoteCompany.companyName }));
+          } else {
+            setCompanyProfile(createEmptyCompanyProfile(user));
+          }
+        })
+        .catch(() => {});
     }
   };
 
@@ -852,6 +1072,7 @@ export default function App() {
       await document.exitFullscreen().catch(() => {});
     }
     prevUidRef.current = null;
+    resolvedAccessRef.current = null;
     authReadyRef.current = {
       hasUser: false,
       isAdmin: false,
@@ -1392,23 +1613,52 @@ export default function App() {
     }
   };
 
-  const pendingReviewsCount = escalatedCases.filter(
-    (c) => c.status === 'Review Required'
-  ).length;
-  const pendingCompanyCount = platformUsers.filter(
-    (u) => u.role === 'employer' && u.status === 'Pending Review'
-  ).length;
-  const totalPlatformRevenuePkr = adminBillingRecords.reduce(
-    (sum, r) => sum + (Number(r.amountPkr) || 0),
-    0
-  );
-  const subscribedCompaniesCount = Math.max(
-    adminCompanies.length,
-    new Set(adminBillingRecords.map((r) => r.ownerId || r.companyName).filter(Boolean)).size
-  );
-  const employerOwnJobs = jobs.filter((j) => firebaseUser && j.ownerId === firebaseUser.uid);
+  // Merge adminCompanies into platformUsers in-memory (eliminates N+1 Firestore reads)
+  const enrichedPlatformUsers = useMemo(() => {
+    if (adminCompanies.length === 0) return platformUsers;
+    const companyByOwner = new Map<string, CompanyProfile>();
+    adminCompanies.forEach((c) => {
+      if (c.ownerId) companyByOwner.set(c.ownerId, c);
+    });
+    return platformUsers.map((u) => {
+      const comp = companyByOwner.get(u.uid);
+      if (!comp) return u;
+      return {
+        ...u,
+        companyName: comp.companyName || u.companyName,
+        industry: comp.industry || u.industry,
+        planTier: comp.planTier || u.planTier,
+      };
+    });
+  }, [platformUsers, adminCompanies]);
 
-  const renderActiveScreen = () => {
+  const pendingReviewsCount = useMemo(
+    () => escalatedCases.filter((c) => c.status === 'Review Required').length,
+    [escalatedCases]
+  );
+  const pendingCompanyCount = useMemo(
+    () =>
+      platformUsers.filter((u) => u.role === 'employer' && u.status === 'Pending Review').length,
+    [platformUsers]
+  );
+  const totalPlatformRevenuePkr = useMemo(
+    () => adminBillingRecords.reduce((sum, r) => sum + (Number(r.amountPkr) || 0), 0),
+    [adminBillingRecords]
+  );
+  const subscribedCompaniesCount = useMemo(
+    () =>
+      Math.max(
+        adminCompanies.length,
+        new Set(adminBillingRecords.map((r) => r.ownerId || r.companyName).filter(Boolean)).size
+      ),
+    [adminCompanies.length, adminBillingRecords]
+  );
+  const employerOwnJobs = useMemo(
+    () => jobs.filter((j) => firebaseUserUid && j.ownerId === firebaseUserUid),
+    [jobs, firebaseUserUid]
+  );
+
+  const renderScreenById = () => {
     switch (currentScreenId) {
       case 1:
         return (
@@ -1541,6 +1791,8 @@ export default function App() {
           <Screen14AssessmentResult
             onNavigate={handleNavigate}
             latestEvaluation={latestEvaluation}
+            candidateProfile={candidateProfile}
+            confidenceBreakdown={confidenceBreakdown}
           />
         );
       case 15:
@@ -1691,14 +1943,14 @@ export default function App() {
             subscribedCompaniesCount={subscribedCompaniesCount}
             adminApplications={adminApplications}
             escalatedCases={escalatedCases}
-            platformUsers={platformUsers}
+            platformUsers={enrichedPlatformUsers}
           />
         );
       case 30:
         return (
           <Screen30UserManagement
             onNavigate={handleNavigate}
-            platformUsers={platformUsers}
+            platformUsers={enrichedPlatformUsers}
             onToggleUserStatus={handleToggleUserStatusByAdmin}
           />
         );
@@ -1722,7 +1974,7 @@ export default function App() {
         return (
           <Screen33AccessControl
             onNavigate={handleNavigate}
-            platformUsers={platformUsers}
+            platformUsers={enrichedPlatformUsers}
             currentAdminUid={firebaseUser?.uid}
             onUpdateUserRoleAndStatus={handleUpdateUserRoleAndStatusByAdmin}
             onProvisionUserAccount={handleProvisionUserByAdmin}
@@ -1734,7 +1986,12 @@ export default function App() {
             onNavigate={handleNavigate}
             billingRecords={adminBillingRecords}
             companies={adminCompanies}
-            platformUsers={platformUsers}
+            platformUsers={enrichedPlatformUsers}
+            onResetRevenue={async () => {
+              const deleted = await resetAllBillingRevenueByAdmin();
+              setAdminBillingRecords([]);
+              return deleted;
+            }}
           />
         );
       default:
@@ -1747,6 +2004,21 @@ export default function App() {
         );
     }
   };
+
+  const renderActiveScreen = () => (
+    <Suspense
+      fallback={
+        <div className="flex-1 flex items-center justify-center py-20 text-slate-600">
+          <div className="flex items-center gap-2 text-xs font-semibold">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+            <span>Loading screen...</span>
+          </div>
+        </div>
+      }
+    >
+      {renderScreenById()}
+    </Suspense>
+  );
 
   if (!authInitialized || (firebaseUser && resolvedRoleUid !== firebaseUser.uid)) {
     return (

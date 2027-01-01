@@ -35,6 +35,7 @@ import {
   getPrimaryGeminiModel,
   getGeminiFallbackModels,
   runGeminiWithFallback,
+  runWithTimeout,
 } from './server/assessmentEngine.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1437,13 +1438,15 @@ async function startServer() {
         return;
       }
 
-      // 2. Load authoritative candidate & job from Firestore (never blindly trust frontend payload)
-      const job = await loadAuthoritativeJob(jobId, authUser.idToken);
+      // 2. Load authoritative candidate & job from Firestore in parallel
+      const [job, candidate] = await Promise.all([
+        loadAuthoritativeJob(jobId, authUser.idToken),
+        loadAuthoritativeCandidate(authUser.uid, authUser.idToken),
+      ]);
       if (!job) {
         res.status(404).json({ error: 'Selected job posting was not found.' });
         return;
       }
-      const candidate = await loadAuthoritativeCandidate(authUser.uid, authUser.idToken);
 
       // 3. Deduplicate concurrent generation + persistence for same (candidate, job)
       const lockKey = `${authUser.uid}:${jobId}`;
@@ -1710,7 +1713,21 @@ async function startServer() {
         return;
       }
 
-      const asmtDoc = await firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken);
+      // Fetch assessment, existing evaluation, and confidential rubric in parallel
+      const [asmtDoc, existingEvals, secretDoc] = await Promise.all([
+        firestoreGetDoc(`assessments/${assessmentId}`, authUser.idToken),
+        firestoreQueryCollection(
+          'assessmentEvaluations',
+          [
+            { field: 'assessmentId', value: assessmentId },
+            { field: 'candidateId', value: authUser.uid },
+          ],
+          authUser.idToken,
+          1
+        ).catch(() => []),
+        firestoreGetDoc(`assessmentSecrets/${assessmentId}`, authUser.idToken).catch(() => null),
+      ]);
+
       if (!asmtDoc) {
         res.status(404).json({ error: 'Assessment not found.' });
         return;
@@ -1720,16 +1737,7 @@ async function startServer() {
         return;
       }
 
-      // Check existing evaluation (idempotent)
-      const existingEvals = await firestoreQueryCollection(
-        'assessmentEvaluations',
-        [
-          { field: 'assessmentId', value: assessmentId },
-          { field: 'candidateId', value: authUser.uid },
-        ],
-        authUser.idToken,
-        1
-      ).catch(() => []);
+      // Return existing evaluation (idempotent)
       if (existingEvals.length > 0) {
         const { __id: _id, createdAt: _c, updatedAt: _u, ...evalData } = existingEvals[0];
         res.json({ evaluation: evalData, reused: true });
@@ -1796,9 +1804,8 @@ async function startServer() {
         }));
       }
 
-      // Decrypt server-only confidential rubric (candidates can never read ciphertext plaintext)
+      // Decrypt server-only confidential rubric (already fetched in parallel above)
       let confidentialRubric: GeneratedAssessmentBundle['confidentialRubric'] | null = null;
-      const secretDoc = await firestoreGetDoc(`assessmentSecrets/${assessmentId}`, authUser.idToken).catch(() => null);
       if (secretDoc && typeof secretDoc.rubricEnvelope === 'string') {
         confidentialRubric = decryptSecretEnvelope<GeneratedAssessmentBundle['confidentialRubric']>(
           secretDoc.rubricEnvelope,
@@ -1840,19 +1847,21 @@ async function startServer() {
         evaluation,
         authUser.idToken
       );
-      await firestorePatchDocWithServerTime(
-        `assessments/${assessmentId}`,
-        { status: 'evaluated' },
-        authUser.idToken
-      ).catch(() => {});
-
-      // Immediately notify the job's employer in Firestore after on-the-spot grading
+      // Patch assessment status and notify employer in parallel after saving evaluation
       let employerNotified = false;
       const employerOwnerId =
         typeof asmtDoc.employerOwnerId === 'string' && asmtDoc.employerOwnerId.trim()
           ? asmtDoc.employerOwnerId.trim()
           : '';
-      if (employerOwnerId) {
+
+      const statusPatchTask = firestorePatchDocWithServerTime(
+        `assessments/${assessmentId}`,
+        { status: 'evaluated' },
+        authUser.idToken
+      ).catch(() => {});
+
+      const notifyTask = (async () => {
+        if (!employerOwnerId) return;
         try {
           const candidateCtx = await loadAuthoritativeCandidate(authUser.uid, authUser.idToken).catch(() => null);
           const candidateName = (candidateCtx?.fullName || authUser.email || 'Candidate').trim().slice(0, 80);
@@ -1882,7 +1891,9 @@ async function startServer() {
             console.warn('Employer notification creation warning:', msg);
           }
         }
-      }
+      })();
+
+      await Promise.all([statusPatchTask, notifyTask]);
 
       res.status(201).json({
         evaluation,
@@ -2184,6 +2195,28 @@ async function startServer() {
         return;
       }
 
+      const normalizedMime = (mimeType || '').toLowerCase().trim();
+      const isDocBinary =
+        /\.(doc|docx)$/i.test(fileName || '') ||
+        normalizedMime.includes('wordprocessingml') ||
+        normalizedMime === 'application/msword';
+      if (fileBase64 && !cvText && isDocBinary) {
+        res.status(400).json({
+          error:
+            'Word (.doc/.docx) files cannot be read directly by the CV parser. Please upload your CV as a PDF or TXT file, or click "Paste CV Text" instead.',
+        });
+        return;
+      }
+
+      const geminiSupportedMime =
+        normalizedMime === 'application/pdf' ||
+        normalizedMime === 'image/png' ||
+        normalizedMime === 'image/jpeg' ||
+        normalizedMime === 'image/webp' ||
+        normalizedMime === 'image/heic' ||
+        normalizedMime === 'image/heif' ||
+        normalizedMime.startsWith('text/');
+
       const ai = getOptionalAiClient();
       if (ai) {
         try {
@@ -2193,25 +2226,26 @@ Do NOT invent claims not supported by the CV text/document. If a field isn't exp
 Return structured JSON matching the schema.`;
 
           const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
-          if (fileBase64 && mimeType) {
+          if (fileBase64 && geminiSupportedMime) {
             parts.push({
               inlineData: {
-                mimeType,
+                mimeType: normalizedMime || 'application/pdf',
                 data: fileBase64,
               },
             });
           }
           if (cvText) {
-            parts.push({ text: `CV CONTENT:\n${cvText}` });
+            parts.push({ text: `CV CONTENT:\n${cvText.slice(0, 24000)}` });
           }
           parts.push({ text: prompt });
 
           const { result: response } = await runGeminiWithFallback({
             contextLabel: 'parse-cv',
-            operation: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: { parts },
+            operation: (model, timeoutMs) =>
+              runWithTimeout(timeoutMs, () =>
+                ai.models.generateContent({
+                  model,
+                  contents: { parts },
             config: {
               systemInstruction:
                 'Extract structured competency claims with provenance evidence from candidate CVs accurately and conservatively.',
@@ -2266,11 +2300,56 @@ Return structured JSON matching the schema.`;
                 ],
               },
             },
-          }),
+          })
+          ),
           });
 
-          const parsed = JSON.parse((response.text ?? '{}').trim());
-          res.json(parsed);
+          const rawText = (response.text ?? '').trim();
+          const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+          if (!cleaned) {
+            throw new Error('Gemini returned an empty CV parsing response.');
+          }
+          const parsedRaw = JSON.parse(cleaned) as Record<string, unknown>;
+          const allowedCategories = new Set(['technical', 'framework', 'problem_solving', 'database']);
+          const safeSkills = Array.isArray(parsedRaw.skills)
+            ? parsedRaw.skills
+                .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+                .map((item) => {
+                  const rawCat = String(item.category || 'technical').toLowerCase().trim();
+                  return {
+                    name: String(item.name || '').trim().slice(0, 80),
+                    category: allowedCategories.has(rawCat) ? rawCat : 'technical',
+                    extractionConfidence: Math.max(
+                      1,
+                      Math.min(100, Math.round(Number(item.extractionConfidence) || 85))
+                    ),
+                    sourceFromCv: String(item.sourceFromCv || fileName || 'Uploaded CV').slice(0, 240),
+                  };
+                })
+                .filter((s) => s.name.length > 0)
+                .slice(0, 40)
+            : [];
+          const safeProjects = Array.isArray(parsedRaw.projects)
+            ? parsedRaw.projects
+                .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+                .map((item) => ({
+                  title: String(item.title || 'Project').slice(0, 120),
+                  summary: String(item.summary || '').slice(0, 400),
+                }))
+            : [];
+
+          res.json({
+            fullName: String(parsedRaw.fullName || '').trim().slice(0, 120),
+            city: String(parsedRaw.city || '').trim().slice(0, 120),
+            university: String(parsedRaw.university || '').trim().slice(0, 160),
+            degree: String(parsedRaw.degree || '').trim().slice(0, 160),
+            graduationYear: String(parsedRaw.graduationYear || '').trim().slice(0, 16),
+            gpa: String(parsedRaw.gpa || '').trim().slice(0, 32),
+            experienceSummary: String(parsedRaw.experienceSummary || '').trim().slice(0, 200),
+            preferredRole: String(parsedRaw.preferredRole || '').trim().slice(0, 160),
+            skills: safeSkills,
+            projects: safeProjects,
+          });
           return;
         } catch (aiErr) {
           console.warn('Gemini CV parse unavailable, falling back to built-in parser:', aiErr);
@@ -2323,10 +2402,11 @@ ${submittedCode}
 
           const { result: response } = await runGeminiWithFallback({
             contextLabel: 'evaluate-code',
-            operation: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: prompt,
+            operation: (model, timeoutMs) =>
+              runWithTimeout(timeoutMs, () =>
+                ai.models.generateContent({
+                  model,
+                  contents: prompt,
             config: {
               systemInstruction:
                 'You are a strict, fair senior staff software engineer grading practical coding & SQL assessments for Competia AI. Evaluate logic correctness, edge cases, algorithmic complexity, and code cleanliness.',
@@ -2384,7 +2464,8 @@ ${submittedCode}
                 ],
               },
             },
-          }),
+          })
+          ),
           });
 
           const evaluation = JSON.parse((response.text ?? '{}').trim());
@@ -2429,10 +2510,11 @@ ${submittedCode}
         try {
           const { result: response } = await runGeminiWithFallback({
             contextLabel: 'analyze-job',
-            operation: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: `Analyze this employer job posting and extract prioritized competencies, responsibilities, qualifications, and practical assessment tasks.
+            operation: (model, timeoutMs) =>
+              runWithTimeout(timeoutMs, () =>
+                ai.models.generateContent({
+                  model,
+                  contents: `Analyze this employer job posting and extract prioritized competencies, responsibilities, qualifications, and practical assessment tasks.
 Job Title: ${jobTitle}
 Department: ${department || 'Engineering'}
 Job Description: ${description}`,
@@ -2471,7 +2553,8 @@ Job Description: ${description}`,
                 required: ['skills', 'responsibilities', 'qualifications', 'assessmentDurationMinutes'],
               },
             },
-          }),
+          })
+          ),
           });
 
           const analyzed = JSON.parse((response.text ?? '{}').trim());
@@ -2500,23 +2583,25 @@ Job Description: ${description}`,
         try {
           const { result: response } = await runGeminiWithFallback({
             contextLabel: 'generate-challenge',
-            operation: (model) =>
-              ai.models.generateContent({
-                model,
-                contents: `Create one realistic, senior-reviewed practical assessment challenge template for the category "${targetCategory}". Keep it concise and measurable.`,
-            config: {
-              responseMimeType: 'application/json',
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  title: { type: Type.STRING },
-                  summary: { type: Type.STRING },
-                  weightLabel: { type: Type.STRING, description: 'e.g. Weight: 25% · 15m' },
-                },
-                required: ['title', 'summary', 'weightLabel'],
-              },
-            },
-          }),
+            operation: (model, timeoutMs) =>
+              runWithTimeout(timeoutMs, () =>
+                ai.models.generateContent({
+                  model,
+                  contents: `Create one realistic, senior-reviewed practical assessment challenge template for the category "${targetCategory}". Keep it concise and measurable.`,
+                  config: {
+                    responseMimeType: 'application/json',
+                    responseSchema: {
+                      type: Type.OBJECT,
+                      properties: {
+                        title: { type: Type.STRING },
+                        summary: { type: Type.STRING },
+                        weightLabel: { type: Type.STRING, description: 'e.g. Weight: 25% · 15m' },
+                      },
+                      required: ['title', 'summary', 'weightLabel'],
+                    },
+                  },
+                })
+              ),
           });
           res.json(JSON.parse((response.text ?? '{}').trim()));
           return;

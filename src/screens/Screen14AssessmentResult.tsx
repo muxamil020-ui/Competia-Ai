@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   ArrowRight,
@@ -7,18 +7,32 @@ import {
   AlertCircle,
   Info,
   Lightbulb,
+  Download,
+  Loader2,
 } from 'lucide-react';
-import { ScreenId, AssessmentEvaluationResult } from '../types';
+import {
+  ScreenId,
+  AssessmentEvaluationResult,
+  CandidateProfile,
+  ConfidenceBreakdown,
+} from '../types';
+import { exportCandidateAnalyticsPdf, buildCandidatePdfData } from '../utils/pdfReport';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
   latestEvaluation?: AssessmentEvaluationResult | null;
+  candidateProfile?: CandidateProfile | null;
+  confidenceBreakdown?: ConfidenceBreakdown | null;
 }
 
 export const Screen14AssessmentResult: React.FC<ScreenProps> = ({
   onNavigate,
   latestEvaluation,
+  candidateProfile,
+  confidenceBreakdown,
 }) => {
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportMessage, setExportMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   if (!latestEvaluation) {
     return (
       <div className="max-w-2xl mx-auto py-12 px-4">
@@ -46,6 +60,28 @@ export const Screen14AssessmentResult: React.FC<ScreenProps> = ({
       : evalData.overallScore >= 70
       ? `Passed Practical Benchmark (${evalData.skillTested})`
       : `Needs Further Evidence (${evalData.skillTested})`;
+
+  const handleExportPdf = () => {
+    setExportingPdf(true);
+    setExportMessage(null);
+    try {
+      const data = buildCandidatePdfData({
+        candidateProfile,
+        confidenceBreakdown,
+        latestEvaluation: evalData,
+      });
+      const fileName = exportCandidateAnalyticsPdf(data);
+      setExportMessage({ type: 'ok', text: `Saved ${fileName}` });
+      setTimeout(() => setExportMessage(null), 4000);
+    } catch (err) {
+      setExportMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to generate PDF report.',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   return (
     <div className="max-w-4xl mx-auto py-4 @xl:py-8 px-2 @xl:px-6 space-y-6">
@@ -249,7 +285,7 @@ export const Screen14AssessmentResult: React.FC<ScreenProps> = ({
         </div>
 
         {/* Primary CTA */}
-        <div className="flex flex-col @xl:flex-row items-stretch @xl:items-center justify-center gap-3">
+        <div className="flex flex-col @xl:flex-row flex-wrap items-stretch @xl:items-center justify-center gap-3">
           <button
             onClick={() => onNavigate(15)}
             className="w-full @xl:w-auto px-6 py-3 bg-[#0F1E36] hover:bg-blue-950 text-white font-semibold text-sm rounded-xl shadow-md transition-all flex items-center justify-center gap-2 group"
@@ -258,12 +294,34 @@ export const Screen14AssessmentResult: React.FC<ScreenProps> = ({
             <ArrowRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
           </button>
           <button
+            type="button"
+            onClick={handleExportPdf}
+            disabled={exportingPdf}
+            className="w-full @xl:w-auto px-5 py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-xs rounded-xl shadow-sm transition-all flex items-center justify-center gap-2"
+          >
+            {exportingPdf ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>{exportingPdf ? 'Generating PDF...' : 'Export PDF Report'}</span>
+          </button>
+          <button
             onClick={() => onNavigate(16)}
             className="w-full @xl:w-auto px-5 py-3 border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold text-xs rounded-xl"
           >
             Inspect Candidate Confidence Score
           </button>
         </div>
+        {exportMessage && (
+          <div
+            className={`mt-3 text-xs font-semibold ${
+              exportMessage.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+            }`}
+          >
+            {exportMessage.text}
+          </div>
+        )}
       </div>
     </div>
   );

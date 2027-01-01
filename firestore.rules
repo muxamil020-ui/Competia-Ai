@@ -856,6 +856,7 @@ service cloud.firestore {
         && isValidBillingRecord(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
+      allow delete: if isValidId(recordId) && isAdmin();
     }
   }
 }

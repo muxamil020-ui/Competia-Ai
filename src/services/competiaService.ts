@@ -2,6 +2,8 @@ import { initializeApp, deleteApp } from 'firebase/app';
 import {
   getAuth,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   updateProfile,
@@ -16,6 +18,7 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  writeBatch,
   collection,
   getDocs,
   onSnapshot,
@@ -90,11 +93,23 @@ export async function parseCvWithAi(payload: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'CV extraction failed.');
+  const rawText = await res.text();
+  let data: Record<string, unknown> = {};
+  try {
+    data = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : {};
+  } catch {
+    data = {};
   }
-  return data;
+  if (!res.ok) {
+    throw new Error(
+      typeof data.error === 'string' && data.error
+        ? data.error
+        : res.status === 413
+        ? 'CV file is too large to upload. Please use a smaller PDF/TXT file or paste CV text.'
+        : 'CV extraction failed. Please try again or paste your CV text.'
+    );
+  }
+  return data as unknown as ParsedCvResponse;
 }
 
 export interface CodeEvalResponse {
@@ -437,10 +452,17 @@ export async function reportAssessmentViolation(
 
 // ---- Firebase Authentication Helpers (Real Email/Password + Google OAuth) ----
 
+export const GOOGLE_REDIRECT_INITIATED = 'GOOGLE_REDIRECT_INITIATED';
+const GOOGLE_REDIRECT_FLAG_KEY = 'competia_google_redirect_pending';
+const GOOGLE_REDIRECT_ROLE_KEY = 'competia_google_redirect_role';
+
 export function formatFirebaseAuthError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes(GOOGLE_REDIRECT_INITIATED)) {
+    return '';
+  }
   if (raw.includes('auth/operation-not-allowed')) {
-    return 'Email/Password sign-in is not yet enabled in Firebase Console. Enable Authentication > Sign-in method > Email/Password, or use Continue with Google.';
+    return 'This sign-in method is not enabled in Firebase Console. Enable Google and/or Email/Password under Authentication > Sign-in method.';
   }
   if (raw.includes('auth/email-already-in-use')) {
     return 'An account with this email already exists. Please sign in instead.';
@@ -455,14 +477,44 @@ export function formatFirebaseAuthError(err: unknown): string {
     return 'Too many authentication attempts. Please wait a few minutes before retrying.';
   }
   if (raw.includes('auth/popup-closed-by-user')) {
-    return 'Sign-in popup was closed before completing authentication.';
+    return 'Sign-in popup was closed before completing authentication. Please try again.';
+  }
+  if (raw.includes('auth/cancelled-popup-request')) {
+    return 'Another sign-in popup is already open. Please finish or close it and try again.';
+  }
+  if (raw.includes('auth/popup-blocked')) {
+    return 'Your browser blocked the Google Sign-In popup. Please allow popups for this site and try again.';
+  }
+  if (raw.includes('auth/operation-not-supported-in-this-environment')) {
+    return 'Google Sign-In popup is not supported in this embedded/in-app browser. Please open the app directly in Chrome or Safari.';
+  }
+  if (raw.includes('auth/web-storage-unsupported')) {
+    return 'Browser storage or cookies are blocked, which prevents Google Sign-In. Enable cookies/site data and try again.';
+  }
+  if (raw.includes('auth/account-exists-with-different-credential')) {
+    return 'An account already exists with this email using a different sign-in method. Please sign in with Email & Password instead.';
+  }
+  if (raw.includes('auth/user-disabled')) {
+    return 'This account has been disabled. Please contact your administrator.';
+  }
+  if (raw.includes('auth/network-request-failed')) {
+    return 'Network error while connecting to Google Sign-In. Check your connection, VPN, or ad-blocker and try again.';
+  }
+  if (raw.includes('auth/internal-error')) {
+    return 'Firebase returned an internal sign-in error. Check that this site is authorized in Firebase Console and that third-party cookies/popups are allowed.';
+  }
+  if (raw.includes('auth/invalid-api-key') || raw.includes('auth/api-key-not-valid')) {
+    return 'Invalid Firebase API key or HTTP referrer restriction is blocking this domain in Google Cloud Console.';
+  }
+  if (raw.includes('auth/unauthorized-continue-uri')) {
+    return 'This redirect URL is not allowlisted in Firebase Console > Authentication > Settings > Authorized domains.';
   }
   if (raw.includes('auth/unauthorized-domain')) {
     const currentHost =
       typeof window !== 'undefined' && window.location?.hostname
         ? window.location.hostname
         : 'this domain';
-    return `This domain (${currentHost}) is not authorized for Firebase Authentication. Add "${currentHost}" in Firebase Console > Authentication > Settings > Authorized domains.`;
+    return `This domain (${currentHost}) is not authorized for Firebase Authentication. Add "${currentHost}" in Firebase Console > Authentication > Settings > Authorized domains (note: each Vercel preview URL must be added separately).`;
   }
   if (raw.includes('client is offline') || raw.includes('unavailable')) {
     return 'Unable to reach Cloud Firestore from your browser (client offline). Please check your internet connection or disable any VPN/ad-blocker blocking firestore.googleapis.com, then try again.';
@@ -497,6 +549,14 @@ export interface AccountAccessState {
   status: 'Active' | 'Pending Review' | 'Suspended';
 }
 
+function isTopLevelWindow(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self === window.top;
+  } catch {
+    return false;
+  }
+}
+
 export async function signInWithGoogleAccount(
   preferredRole: 'candidate' | 'employer' = 'candidate'
 ): Promise<{
@@ -504,7 +564,60 @@ export async function signInWithGoogleAccount(
   resolvedRole: 'candidate' | 'employer' | 'admin';
   accountStatus: 'Active' | 'Pending Review' | 'Suspended';
 }> {
-  const result = await signInWithPopup(auth, googleProvider);
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    const user = result.user;
+    const access = await ensureUserDocuments(user, preferredRole);
+    return { user, resolvedRole: access.role, accountStatus: access.status };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    const msg = err instanceof Error ? err.message : String(err);
+    const shouldTryRedirect =
+      (code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        msg.includes('auth/popup-blocked') ||
+        msg.includes('auth/operation-not-supported-in-this-environment')) &&
+      isTopLevelWindow();
+
+    if (shouldTryRedirect) {
+      try {
+        window.sessionStorage.setItem(GOOGLE_REDIRECT_FLAG_KEY, '1');
+        window.sessionStorage.setItem(GOOGLE_REDIRECT_ROLE_KEY, preferredRole);
+      } catch {
+        // Ignore storage restrictions
+      }
+      await signInWithRedirect(auth, googleProvider);
+      throw new Error(GOOGLE_REDIRECT_INITIATED);
+    }
+    throw err;
+  }
+}
+
+export async function completeGoogleRedirectSignIn(): Promise<{
+  user: FirebaseUser;
+  resolvedRole: 'candidate' | 'employer' | 'admin';
+  accountStatus: 'Active' | 'Pending Review' | 'Suspended';
+} | null> {
+  let pending = false;
+  let preferredRole: 'candidate' | 'employer' = 'candidate';
+  try {
+    pending = window.sessionStorage.getItem(GOOGLE_REDIRECT_FLAG_KEY) === '1';
+    const storedRole = window.sessionStorage.getItem(GOOGLE_REDIRECT_ROLE_KEY);
+    if (storedRole === 'employer') preferredRole = 'employer';
+  } catch {
+    return null;
+  }
+  if (!pending) return null;
+
+  try {
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_FLAG_KEY);
+    window.sessionStorage.removeItem(GOOGLE_REDIRECT_ROLE_KEY);
+  } catch {
+    // Ignore storage cleanup errors
+  }
+
+  const result = await getRedirectResult(auth);
+  if (!result || !result.user) return null;
   const user = result.user;
   const access = await ensureUserDocuments(user, preferredRole);
   return { user, resolvedRole: access.role, accountStatus: access.status };
@@ -562,7 +675,15 @@ export async function resolveUserAccessFromFirestore(
     user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL && user.emailVerified;
 
   try {
-    const userSnap = await retryIfOffline(() => getDoc(doc(db, 'users', user.uid)));
+    const [userSnap, adminSnap] = await Promise.all([
+      retryIfOffline(() => getDoc(doc(db, 'users', user.uid))),
+      isBootstrapAdmin
+        ? Promise.resolve(null)
+        : getDoc(doc(db, 'admins', user.uid)).catch(() => null),
+    ]);
+
+    const hasAdminMarker = Boolean(adminSnap && adminSnap.exists());
+
     if (userSnap.exists()) {
       const data = userSnap.data();
       let dbRole: 'candidate' | 'employer' | 'admin' =
@@ -581,52 +702,50 @@ export async function resolveUserAccessFromFirestore(
       if (isBootstrapAdmin) {
         dbRole = 'admin';
         dbStatus = 'Active';
+        // Run bootstrap admin promotion non-blocking so login never stalls
         if (data.role !== 'admin' || data.status !== 'Active') {
-          await updateDoc(doc(db, 'users', user.uid), {
+          void updateDoc(doc(db, 'users', user.uid), {
             role: 'admin',
             status: 'Active',
             updatedAt: serverTimestamp(),
           }).catch(() => {});
         }
         const adminMarkerRef = doc(db, 'admins', user.uid);
-        const adminSnap = await getDoc(adminMarkerRef).catch(() => null);
-        if (!adminSnap || !adminSnap.exists()) {
-          await setDoc(adminMarkerRef, {
-            uid: user.uid,
-            grantedBy: user.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          }).catch(() => {});
-        }
-      } else if (dbRole !== 'admin') {
-        try {
-          const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-          if (adminSnap.exists()) {
-            dbRole = 'admin';
-          }
-        } catch {
-          // not an admin
-        }
+        void getDoc(adminMarkerRef)
+          .then((marker) => {
+            if (!marker.exists()) {
+              return setDoc(adminMarkerRef, {
+                uid: user.uid,
+                grantedBy: user.uid,
+                createdAt: serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            }
+            return undefined;
+          })
+          .catch(() => {});
+      } else if (dbRole !== 'admin' && hasAdminMarker) {
+        dbRole = 'admin';
       }
 
       return { role: dbRole, status: dbStatus };
+    }
+
+    if (isBootstrapAdmin) {
+      void ensureUserDocuments(user, 'candidate', '', false).catch(() => {});
+      return { role: 'admin', status: 'Active' };
+    }
+
+    if (hasAdminMarker) {
+      return { role: 'admin', status: 'Active' };
     }
   } catch {
     // ignore read error
   }
 
   if (isBootstrapAdmin) {
-    await ensureUserDocuments(user, 'candidate', '', false).catch(() => {});
+    void ensureUserDocuments(user, 'candidate', '', false).catch(() => {});
     return { role: 'admin', status: 'Active' };
-  }
-
-  try {
-    const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-    if (adminSnap.exists()) {
-      return { role: 'admin', status: 'Active' };
-    }
-  } catch {
-    // not an admin
   }
 
   return { role: 'candidate', status: 'Active' };
@@ -651,7 +770,13 @@ export async function ensureUserDocuments(
     user.email?.toLowerCase() === ADMIN_BOOTSTRAP_EMAIL && user.emailVerified;
 
   try {
-    const existingSnap = await retryIfOffline(() => getDoc(userRef));
+    const adminMarkerRef = doc(db, 'admins', user.uid);
+    const [existingSnap, privSnap, adminSnap] = await Promise.all([
+      retryIfOffline(() => getDoc(userRef)),
+      getDoc(privateRef).catch(() => null),
+      getDoc(adminMarkerRef).catch(() => null),
+    ]);
+
     let finalRole: 'candidate' | 'employer' | 'admin' = isBootstrapAdmin
       ? 'admin'
       : preferredRole;
@@ -661,16 +786,20 @@ export async function ensureUserDocuments(
       ? 'Pending Review'
       : 'Active';
 
+    const writes: Promise<unknown>[] = [];
+
     if (!existingSnap.exists()) {
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName: (user.displayName || 'Competia User').slice(0, 120),
-        role: finalRole,
-        status: finalStatus,
-        otpVerified,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      writes.push(
+        setDoc(userRef, {
+          uid: user.uid,
+          displayName: (user.displayName || 'Competia User').slice(0, 120),
+          role: finalRole,
+          status: finalStatus,
+          otpVerified,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
     } else {
       const curr = existingSnap.data();
       finalRole =
@@ -687,65 +816,57 @@ export async function ensureUserDocuments(
           : 'Active';
 
       const nextDisplay = (user.displayName || curr.displayName || 'Competia User').slice(0, 120);
-      if (nextDisplay !== curr.displayName || (otpVerified && !curr.otpVerified)) {
-        await updateDoc(userRef, {
-          displayName: nextDisplay,
-          otpVerified: otpVerified || Boolean(curr.otpVerified),
-          updatedAt: serverTimestamp(),
-        });
+      const patch: Record<string, unknown> = {};
+      if (nextDisplay !== curr.displayName) {
+        patch.displayName = nextDisplay;
       }
-
+      if (otpVerified && !curr.otpVerified) {
+        patch.otpVerified = true;
+      }
       if (isBootstrapAdmin && (curr.role !== 'admin' || curr.status !== 'Active')) {
-        await updateDoc(userRef, {
-          role: 'admin',
-          status: 'Active',
-          updatedAt: serverTimestamp(),
-        });
+        patch.role = 'admin';
+        patch.status = 'Active';
         finalRole = 'admin';
         finalStatus = 'Active';
       }
-    }
-
-    const privSnap = await getDoc(privateRef);
-    if (!privSnap.exists() && user.email) {
-      await setDoc(privateRef, {
-        ownerId: user.uid,
-        email: user.email.slice(0, 160),
-        phone: phone.slice(0, 40),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-
-    if (isBootstrapAdmin) {
-      try {
-        const adminMarkerRef = doc(db, 'admins', user.uid);
-        const adminSnap = await getDoc(adminMarkerRef);
-        if (!adminSnap.exists()) {
-          await setDoc(adminMarkerRef, {
-            uid: user.uid,
-            grantedBy: user.uid,
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      } catch {
-        // Non-blocking if rules disallow
+      if (Object.keys(patch).length > 0) {
+        patch.updatedAt = serverTimestamp();
+        writes.push(updateDoc(userRef, patch));
       }
     }
 
-    if (finalRole !== 'admin') {
-      try {
-        const adminSnap = await getDoc(doc(db, 'admins', user.uid));
-        if (adminSnap.exists()) {
-          return {
-            role: 'admin',
-            status: finalStatus === 'Suspended' ? 'Suspended' : 'Active',
-          };
-        }
-      } catch {
-        // non-admin
-      }
+    if (user.email && (privSnap ? !privSnap.exists() : !existingSnap.exists())) {
+      writes.push(
+        setDoc(privateRef, {
+          ownerId: user.uid,
+          email: user.email.slice(0, 160),
+          phone: phone.slice(0, 40),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      );
+    }
+
+    if (isBootstrapAdmin && adminSnap && !adminSnap.exists()) {
+      writes.push(
+        setDoc(adminMarkerRef, {
+          uid: user.uid,
+          grantedBy: user.uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {})
+      );
+    }
+
+    if (writes.length > 0) {
+      await Promise.all(writes);
+    }
+
+    if (finalRole !== 'admin' && adminSnap && adminSnap.exists()) {
+      return {
+        role: 'admin',
+        status: finalStatus === 'Suspended' ? 'Suspended' : 'Active',
+      };
     }
     return { role: finalRole, status: finalStatus };
   } catch (err) {
@@ -758,7 +879,7 @@ export async function markUserOtpVerifiedInFirestore(user: FirebaseUser): Promis
   try {
     const ref = doc(db, 'users', user.uid);
     const snap = await getDoc(ref);
-    if (snap.exists()) {
+    if (snap.exists() && !snap.data().otpVerified) {
       await updateDoc(ref, {
         otpVerified: true,
         updatedAt: serverTimestamp(),
@@ -1114,70 +1235,80 @@ export function subscribeAdminAllApplications(
   );
 }
 
+const adminContactCache = new Map<string, { email?: string; phone?: string }>();
+
 export function subscribeAdminUsersDirectory(
   onData: (users: PlatformUserRecord[]) => void
 ): Unsubscribe {
   const path = 'users';
   const q = query(collection(db, 'users'), limit(100));
+  let latestSnapshotSeq = 0;
+
   return onSnapshot(
     q,
-    async (snap) => {
-      const enriched = await Promise.all(
-        snap.docs.map(async (docSnap) => {
-          const d = docSnap.data();
-          const uid = (d.uid as string) || docSnap.id;
+    (snap) => {
+      const seq = ++latestSnapshotSeq;
+      const baseUsers: PlatformUserRecord[] = snap.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const uid = (d.uid as string) || docSnap.id;
+        const cached = adminContactCache.get(uid);
+        const role: 'candidate' | 'employer' | 'admin' =
+          d.role === 'admin' ? 'admin' : d.role === 'employer' ? 'employer' : 'candidate';
+        const status: 'Active' | 'Suspended' | 'Pending Review' =
+          d.status === 'Pending Review'
+            ? 'Pending Review'
+            : d.status === 'Suspended'
+            ? 'Suspended'
+            : 'Active';
 
-          let email: string | undefined;
-          let phone: string | undefined;
-          let companyName: string | undefined;
-          let industry: string | undefined;
-          let planTier: string | undefined;
+        return {
+          uid,
+          displayName: d.displayName || 'Competia User',
+          email: cached?.email,
+          phone: cached?.phone,
+          role,
+          status,
+          otpVerified: Boolean(d.otpVerified),
+          joinedLabel: formatFirestoreTime(d.createdAt),
+        } satisfies PlatformUserRecord;
+      });
 
+      // Emit immediately so Admin screens render without waiting on per-user reads
+      onData(baseUsers);
+
+      // Fetch private contact info only for UIDs not yet cached
+      const missingUids = baseUsers
+        .map((u) => u.uid)
+        .filter((uid) => !adminContactCache.has(uid));
+
+      if (missingUids.length === 0) return;
+
+      void Promise.all(
+        missingUids.map(async (uid) => {
           try {
-            const [privSnap, compSnap] = await Promise.all([
-              getDoc(doc(db, 'users', uid, 'private', 'contact')).catch(() => null),
-              getDoc(doc(db, 'companies', uid)).catch(() => null),
-            ]);
-            if (privSnap && privSnap.exists()) {
+            const privSnap = await getDoc(doc(db, 'users', uid, 'private', 'contact'));
+            if (privSnap.exists()) {
               const p = privSnap.data();
-              email = p.email || undefined;
-              phone = p.phone || undefined;
-            }
-            if (compSnap && compSnap.exists()) {
-              const c = compSnap.data();
-              companyName = c.companyName || undefined;
-              industry = c.industry || undefined;
-              planTier = c.planTier || undefined;
+              adminContactCache.set(uid, {
+                email: p.email || undefined,
+                phone: p.phone || undefined,
+              });
+            } else {
+              adminContactCache.set(uid, {});
             }
           } catch {
-            // Non-blocking enrichment
+            adminContactCache.set(uid, {});
           }
-
-          const role: 'candidate' | 'employer' | 'admin' =
-            d.role === 'admin' ? 'admin' : d.role === 'employer' ? 'employer' : 'candidate';
-          const status: 'Active' | 'Suspended' | 'Pending Review' =
-            d.status === 'Pending Review'
-              ? 'Pending Review'
-              : d.status === 'Suspended'
-              ? 'Suspended'
-              : 'Active';
-
-          return {
-            uid,
-            displayName: d.displayName || 'Competia User',
-            email,
-            phone,
-            companyName,
-            industry,
-            planTier,
-            role,
-            status,
-            otpVerified: Boolean(d.otpVerified),
-            joinedLabel: formatFirestoreTime(d.createdAt),
-          } satisfies PlatformUserRecord;
         })
-      );
-      onData(enriched);
+      ).then(() => {
+        if (seq !== latestSnapshotSeq) return;
+        onData(
+          baseUsers.map((u) => {
+            const cached = adminContactCache.get(u.uid);
+            return cached ? { ...u, email: cached.email, phone: cached.phone } : u;
+          })
+        );
+      });
     },
     (err) => {
       handleFirestoreError(err, OperationType.LIST, path);
@@ -1382,9 +1513,14 @@ export async function saveCandidateWorkspaceToFirestore(
       ? (snap.data().createdAt as Timestamp) || serverTimestamp()
       : serverTimestamp();
 
+    const rawScore = Number(profile.confidenceScore);
+    const safeConfidenceScore = Number.isFinite(rawScore)
+      ? Math.max(0, Math.min(100, Math.round(rawScore)))
+      : 0;
+
     const payload = {
       ownerId: user.uid,
-      fullName: (profile.fullName || 'Candidate').slice(0, 120),
+      fullName: (profile.fullName || 'Candidate').trim().slice(0, 120) || 'Candidate',
       city: (profile.city || 'Islamabad, Pakistan').slice(0, 120),
       university: (profile.education.university || '').slice(0, 160),
       degree: (profile.education.degree || '').slice(0, 160),
@@ -1394,7 +1530,7 @@ export async function saveCandidateWorkspaceToFirestore(
       preferredRole: (profile.preferredRole || 'Software Developer').slice(0, 160),
       cvFileName: (profile.cvFileName || '').slice(0, 160),
       cvFileSize: (profile.cvFileSize || '').slice(0, 40),
-      confidenceScore: Math.max(0, Math.min(100, Math.round(profile.confidenceScore))),
+      confidenceScore: safeConfidenceScore,
       verifiedCount: Math.max(0, Math.min(40, skills.filter((s) => s.status === 'VERIFIED').length)),
       technicalSkills: profile.technicalSkills.slice(0, 40),
       skills: skills.slice(0, 40).map((s) => ({
@@ -1540,19 +1676,17 @@ export async function loadCandidateWorkspaceFromFirestore(user: FirebaseUser): P
 } | null> {
   const path = `candidates/${user.uid}`;
   try {
-    const snap = await getDoc(doc(db, 'candidates', user.uid));
+    const [snap, privSnap] = await Promise.all([
+      getDoc(doc(db, 'candidates', user.uid)),
+      getDoc(doc(db, 'users', user.uid, 'private', 'contact')).catch(() => null),
+    ]);
     if (!snap.exists()) return null;
     const d = snap.data();
     let privateEmail = user.email || '';
     let privatePhone = '';
-    try {
-      const privSnap = await getDoc(doc(db, 'users', user.uid, 'private', 'contact'));
-      if (privSnap.exists()) {
-        privateEmail = privSnap.data().email || privateEmail;
-        privatePhone = privSnap.data().phone || '';
-      }
-    } catch {
-      // ignore if missing
+    if (privSnap && privSnap.exists()) {
+      privateEmail = privSnap.data().email || privateEmail;
+      privatePhone = privSnap.data().phone || '';
     }
     return {
       profile: {
@@ -1814,6 +1948,27 @@ export async function recordBillingTransactionToFirestore(
     return id;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function resetAllBillingRevenueByAdmin(): Promise<number> {
+  const path = 'billingRecords';
+  let totalDeleted = 0;
+  try {
+    for (let pass = 0; pass < 25; pass++) {
+      const snap = await getDocs(query(collection(db, 'billingRecords'), limit(400)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      snap.docs.forEach((docSnap) => {
+        batch.delete(docSnap.ref);
+      });
+      await batch.commit();
+      totalDeleted += snap.size;
+      if (snap.size < 400) break;
+    }
+    return totalDeleted;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 

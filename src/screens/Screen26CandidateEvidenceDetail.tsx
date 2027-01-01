@@ -10,6 +10,7 @@ import {
   Loader2,
   Info,
   ShieldAlert,
+  Download,
 } from 'lucide-react';
 import {
   ScreenId,
@@ -20,6 +21,7 @@ import {
   AssessmentViolationState,
 } from '../types';
 import { fetchAssessmentResult } from '../services/competiaService';
+import { exportCandidateAnalyticsPdf, buildEmployerPdfData } from '../utils/pdfReport';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
@@ -39,6 +41,8 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'code' | 'cv_project' | 'session'>('code');
   const [interviewNote, setInterviewNote] = useState('');
   const [decisionFeedback, setDecisionFeedback] = useState<string | null>(null);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportMessage, setExportMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [loadingEvidence, setLoadingEvidence] = useState(false);
   const [evidence, setEvidence] = useState<{
     assessment: GeneratedAssessment;
@@ -100,6 +104,30 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
     setTimeout(() => setDecisionFeedback(null), 4000);
   };
 
+  const handleExportPdf = () => {
+    setExportingPdf(true);
+    setExportMessage(null);
+    try {
+      const data = buildEmployerPdfData({
+        candidate,
+        assessment: evidence?.assessment ?? null,
+        evaluation: evidence?.evaluation ?? null,
+        violations: evidence?.violations ?? null,
+        signatureVerified: evidence?.signatureVerified,
+      });
+      const fileName = exportCandidateAnalyticsPdf(data);
+      setExportMessage({ type: 'ok', text: `Saved ${fileName}` });
+      setTimeout(() => setExportMessage(null), 4000);
+    } catch (err) {
+      setExportMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to generate PDF report.',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   return (
     <div className="max-w-5xl mx-auto py-4 @xl:py-8 px-2 @xl:px-6 space-y-6">
       {/* Back button */}
@@ -135,17 +163,41 @@ export const Screen26CandidateEvidenceDetail: React.FC<ScreenProps> = ({
             </div>
           </div>
 
-          <div className="text-left @xl:text-right shrink-0">
-            <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
-              Confidence Score
+          <div className="flex flex-col items-start @xl:items-end gap-2 shrink-0">
+            <div className="text-left @xl:text-right">
+              <div className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">
+                Confidence Score
+              </div>
+              <div className="text-3xl @xl:text-4xl font-black text-blue-600 font-mono">
+                {candidate.confidenceScore}
+                <span className="text-lg text-slate-400 font-sans">/100</span>
+              </div>
+              <span className="text-[10px] text-emerald-600 font-semibold">
+                {candidate.verifiedSkillsCount} Verified Skills · {candidate.assessmentScore}% Practical
+              </span>
             </div>
-            <div className="text-3xl @xl:text-4xl font-black text-blue-600 font-mono">
-              {candidate.confidenceScore}
-              <span className="text-lg text-slate-400 font-sans">/100</span>
-            </div>
-            <span className="text-[10px] text-emerald-600 font-semibold">
-              {candidate.verifiedSkillsCount} Verified Skills · {candidate.assessmentScore}% Practical
-            </span>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={exportingPdf || loadingEvidence}
+              className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-lg shadow-xs transition-all flex items-center gap-1.5"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Download className="w-3.5 h-3.5" />
+              )}
+              <span>{exportingPdf ? 'Generating...' : 'Export PDF Report'}</span>
+            </button>
+            {exportMessage && (
+              <span
+                className={`text-[10px] font-semibold ${
+                  exportMessage.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+                }`}
+              >
+                {exportMessage.text}
+              </span>
+            )}
           </div>
         </div>
 

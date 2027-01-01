@@ -76,10 +76,10 @@ interface FirebaseAppletConfig {
 }
 
 const BOOTSTRAP_ADMIN_EMAIL = 'muxamil020@gmail.com';
-const DEFAULT_PRIMARY_MODEL = 'gemini-4-hydrogen';
-const DEFAULT_FALLBACK_MODELS = ['gemini-helium', 'gemini-3.5-flash-lite'];
-const PRIMARY_TIMEOUT_MS = 45000;
-const FALLBACK_TIMEOUT_MS = 60000;
+const DEFAULT_PRIMARY_MODEL = 'gemini-helium';
+const DEFAULT_FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-4-hydrogen'];
+const PRIMARY_TIMEOUT_MS = 18000;
+const FALLBACK_TIMEOUT_MS = 22000;
 const VALID_GEMINI_MODEL_RE = /^(?:models\/)?gemini-[a-z0-9][a-z0-9._-]{1,63}$/i;
 
 function normalizeValidGeminiModel(raw: string | undefined): string | null {
@@ -977,10 +977,10 @@ const GeneratedAssessmentSchema = z.object({
         targetSkill: z.string().min(1).max(80),
         proficiencyLevel: ProficiencySchema,
         estimatedMinutes: z.number().int().min(5).max(90),
-        language: z.string().max(40).optional(),
+        language: z.string().max(40).nullish().transform((v) => v || undefined),
         workplaceContext: z.string().min(15).max(1800),
         prompt: z.string().min(25).max(3000),
-        starterContent: z.string().max(3000),
+        starterContent: z.string().max(3000).nullish().transform(() => ''),
         expectedDeliverables: z.array(z.string().min(2).max(300)).min(1).max(6),
         evaluationCriteria: z.array(z.string().min(2).max(300)).min(2).max(6),
         weight: z.number().min(5).max(100),
@@ -1039,7 +1039,102 @@ function extractInteractionJson(interaction: { output_text?: string }): unknown 
   return JSON.parse(cleaned);
 }
 
-async function runWithTimeout<T>(timeoutMs: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
+function clampStr(val: unknown, max: number, fallback = ''): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  return trimmed.length > max ? trimmed.slice(0, max) : trimmed;
+}
+
+function clampStrArr(val: unknown, maxItems: number, maxLen: number): string[] {
+  if (!Array.isArray(val)) return [];
+  return val
+    .map((item) => clampStr(item, maxLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function normalizeRawAssessmentJson(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const r = raw as Record<string, unknown>;
+  const tasks = Array.isArray(r.tasks)
+    ? r.tasks.slice(0, 4).map((tRaw) => {
+        if (!tRaw || typeof tRaw !== 'object') return tRaw;
+        const t = tRaw as Record<string, unknown>;
+        return {
+          ...t,
+          title: clampStr(t.title, 160, 'Workplace Task'),
+          targetSkill: clampStr(t.targetSkill, 80, 'Core Competency'),
+          proficiencyLevel: normalizeProficiency(t.proficiencyLevel),
+          estimatedMinutes: Math.max(5, Math.min(90, Math.round(Number(t.estimatedMinutes) || 12))),
+          language: typeof t.language === 'string' && t.language.trim() ? t.language.trim().slice(0, 40) : undefined,
+          workplaceContext: clampStr(t.workplaceContext, 1800, 'Complete the workplace scenario described below.'),
+          prompt: clampStr(t.prompt, 3000, 'Provide a clear, practical response addressing all requirements.'),
+          starterContent: '',
+          expectedDeliverables: clampStrArr(t.expectedDeliverables, 6, 300),
+          evaluationCriteria: clampStrArr(t.evaluationCriteria, 6, 300),
+          weight: Math.max(5, Math.min(100, Math.round(Number(t.weight) || 33))),
+          confidentialRubricNotes: clampStr(
+            t.confidentialRubricNotes,
+            2400,
+            'Score weak (0-49), adequate (50-74), and strong (75-100) responses on accuracy, completeness, and practicality.'
+          ),
+        };
+      })
+    : [];
+
+  const competencyWeights = Array.isArray(r.competencyWeights)
+    ? r.competencyWeights.slice(0, 8).map((cRaw) => {
+        if (!cRaw || typeof cRaw !== 'object') return cRaw;
+        const c = cRaw as Record<string, unknown>;
+        return {
+          ...c,
+          competency: clampStr(c.competency, 80, 'Competency'),
+          weight: Math.max(1, Math.min(100, Math.round(Number(c.weight) || 25))),
+          targetProficiency: normalizeProficiency(c.targetProficiency),
+        };
+      })
+    : [];
+
+  return {
+    ...r,
+    title: clampStr(r.title, 160, 'Practical Workplace Assessment'),
+    industry: clampStr(r.industry, 120, 'General'),
+    difficulty: normalizeProficiency(r.difficulty),
+    estimatedDurationMinutes: Math.max(10, Math.min(180, Math.round(Number(r.estimatedDurationMinutes) || 35))),
+    instructions: clampStr(r.instructions, 1500, 'Complete each practical task with your own original solution.'),
+    realWorldScenario: clampStr(r.realWorldScenario, 2000, 'You are evaluated on practical day-one workplace scenarios.'),
+    requiredCompetencies: clampStrArr(r.requiredCompetencies, 10, 80),
+    competencyWeights,
+    expectedDeliverables: clampStrArr(r.expectedDeliverables, 10, 300),
+    submissionRequirements: clampStrArr(r.submissionRequirements, 8, 300),
+    tasks,
+  };
+}
+
+function normalizeRawEvaluationJson(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object') return raw;
+  const r = raw as Record<string, unknown>;
+  const competencyScores = Array.isArray(r.competencyScores)
+    ? r.competencyScores.slice(0, 10).map((cRaw) => {
+        if (!cRaw || typeof cRaw !== 'object') return cRaw;
+        const c = cRaw as Record<string, unknown>;
+        return {
+          ...c,
+          competency: clampStr(c.competency, 80, 'Competency'),
+          score: Math.max(0, Math.min(100, Math.round(Number(c.score) || 0))),
+          weight: Math.max(1, Math.min(100, Math.round(Number(c.weight) || 25))),
+          reason: clampStr(c.reason, 800, 'Evaluated against the assessment rubric.'),
+        };
+      })
+    : [];
+  return {
+    ...r,
+    competencyScores,
+    evaluationSummary: clampStr(r.evaluationSummary, 1600, 'Evaluation completed against task rubric.'),
+  };
+}
+
+export async function runWithTimeout<T>(timeoutMs: number, fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -1314,6 +1409,9 @@ ${skillSummary}
           store: false,
           system_instruction: systemInstruction,
           input: promptInput,
+          generation_config: {
+            thinking_level: 'low',
+          },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -1322,7 +1420,7 @@ ${skillSummary}
         })
       );
       const rawParsed = extractInteractionJson(interaction);
-      return GeneratedAssessmentSchema.parse(rawParsed);
+      return GeneratedAssessmentSchema.parse(normalizeRawAssessmentJson(rawParsed));
     },
   });
 
@@ -1511,6 +1609,9 @@ ${taskBlocks}`;
           store: false,
           system_instruction: systemInstruction,
           input: promptInput,
+          generation_config: {
+            thinking_level: 'low',
+          },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -1519,7 +1620,7 @@ ${taskBlocks}`;
         })
       );
       const rawParsed = extractInteractionJson(interaction);
-      return EvaluationOutputSchema.parse(rawParsed);
+      return EvaluationOutputSchema.parse(normalizeRawEvaluationJson(rawParsed));
     },
   });
 

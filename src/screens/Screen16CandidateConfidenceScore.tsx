@@ -1,9 +1,11 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
   ShieldCheck,
   ArrowRight,
   Check,
+  Download,
+  Loader2,
 } from 'lucide-react';
 import {
   ScreenId,
@@ -11,6 +13,7 @@ import {
   ConfidenceBreakdown,
   AssessmentEvaluationResult,
 } from '../types';
+import { exportCandidateAnalyticsPdf, buildCandidatePdfData } from '../utils/pdfReport';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
@@ -25,6 +28,8 @@ export const Screen16CandidateConfidenceScore: React.FC<ScreenProps> = ({
   confidenceBreakdown,
   latestEvaluation,
 }) => {
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [exportMessage, setExportMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const score = Math.max(0, Math.min(100, candidateProfile.confidenceScore));
   const strokeDashoffset = (251.2 * (1 - score / 100)).toFixed(1);
 
@@ -40,6 +45,28 @@ export const Screen16CandidateConfidenceScore: React.FC<ScreenProps> = ({
   const practicalAppPct = Math.round((confidenceBreakdown.practicalApplication / 20) * 100);
   const cvEvidencePct = Math.round((confidenceBreakdown.cvEvidence / 15) * 100);
   const consistencyPct = Math.round((confidenceBreakdown.skillConsistency / 10) * 100);
+
+  const handleExportPdf = () => {
+    setExportingPdf(true);
+    setExportMessage(null);
+    try {
+      const data = buildCandidatePdfData({
+        candidateProfile,
+        confidenceBreakdown,
+        latestEvaluation,
+      });
+      const fileName = exportCandidateAnalyticsPdf(data);
+      setExportMessage({ type: 'ok', text: `Saved ${fileName}` });
+      setTimeout(() => setExportMessage(null), 4000);
+    } catch (err) {
+      setExportMessage({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to generate PDF report.',
+      });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   return (
     <div className="max-w-5xl mx-auto py-4 @xl:py-8 px-2 @xl:px-6 space-y-6 @xl:space-y-8">
@@ -60,14 +87,40 @@ export const Screen16CandidateConfidenceScore: React.FC<ScreenProps> = ({
           </p>
         </div>
 
-        <button
-          onClick={() => onNavigate(17)}
-          className="px-5 py-2.5 bg-[#0F1E36] hover:bg-blue-950 text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center gap-2 self-start @2xl:self-auto"
-        >
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>Generate Competia Passport</span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex flex-col items-start @2xl:items-end gap-1.5 self-start @2xl:self-auto">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              disabled={exportingPdf}
+              className="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-bold rounded-xl shadow-sm transition-all flex items-center gap-2"
+            >
+              {exportingPdf ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Download className="w-4 h-4" />
+              )}
+              <span>{exportingPdf ? 'Generating...' : 'Export PDF Report'}</span>
+            </button>
+            <button
+              onClick={() => onNavigate(17)}
+              className="px-5 py-2.5 bg-[#0F1E36] hover:bg-blue-950 text-white text-xs font-bold rounded-xl shadow-md transition-all flex items-center gap-2"
+            >
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              <span>Generate Competia Passport</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          {exportMessage && (
+            <span
+              className={`text-[11px] font-semibold ${
+                exportMessage.type === 'ok' ? 'text-emerald-700' : 'text-rose-600'
+              }`}
+            >
+              {exportMessage.text}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Main Score Showcase Hero Card */}

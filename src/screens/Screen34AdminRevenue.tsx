@@ -9,6 +9,11 @@ import {
   Wallet,
   TrendingUp,
   Layers,
+  RotateCcw,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   ScreenId,
@@ -22,6 +27,7 @@ interface ScreenProps {
   billingRecords: BillingRecordItem[];
   companies: CompanyProfile[];
   platformUsers: PlatformUserRecord[];
+  onResetRevenue?: () => Promise<number>;
 }
 
 const PLAN_MONTHLY_PRICE_PKR: Record<'basic' | 'pro' | 'enterprise', number> = {
@@ -47,9 +53,17 @@ export const Screen34AdminRevenue: React.FC<ScreenProps> = ({
   billingRecords,
   companies,
   platformUsers,
+  onResetRevenue,
 }) => {
   const [tierFilter, setTierFilter] = useState<'all' | 'enterprise' | 'pro' | 'basic'>('all');
   const [search, setSearch] = useState('');
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [isResetting, setIsResetting] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+  } | null>(null);
 
   const userByUid = useMemo(() => {
     const map = new Map<string, PlatformUserRecord>();
@@ -235,6 +249,34 @@ export const Screen34AdminRevenue: React.FC<ScreenProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const handleConfirmResetRevenue = async () => {
+    if (!onResetRevenue || resetConfirmText.trim().toUpperCase() !== 'RESET') return;
+    setIsResetting(true);
+    setResetFeedback(null);
+    try {
+      const deletedCount = await onResetRevenue();
+      setShowResetModal(false);
+      setResetConfirmText('');
+      setResetFeedback({
+        type: 'ok',
+        text: `Revenue reset complete. Cleared ${deletedCount} billing ${
+          deletedCount === 1 ? 'transaction' : 'transactions'
+        } — total collected revenue is now PKR 0.`,
+      });
+      setTimeout(() => setResetFeedback(null), 6000);
+    } catch (err) {
+      setResetFeedback({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? `Failed to reset revenue: ${err.message}`
+            : 'Failed to reset revenue. Verify admin permissions and try again.',
+      });
+    } finally {
+      setIsResetting(false);
+    }
+  };
+
   const maxTierRevenue = Math.max(1, tierTotals.enterprise, tierTotals.pro, tierTotals.basic);
 
   return (
@@ -253,16 +295,59 @@ export const Screen34AdminRevenue: React.FC<ScreenProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleExportCsv}
-          disabled={filteredTransactions.length === 0}
-          className="px-4 py-2 bg-[#0F1E36] hover:bg-blue-950 text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-2 self-start @xl:self-auto disabled:opacity-50 whitespace-nowrap shrink-0"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Export Ledger CSV</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start @xl:self-auto shrink-0">
+          {onResetRevenue && (
+            <button
+              type="button"
+              onClick={() => {
+                setResetFeedback(null);
+                setResetConfirmText('');
+                setShowResetModal(true);
+              }}
+              disabled={billingRecords.length === 0 || isResetting}
+              className="px-3.5 py-2 bg-white hover:bg-rose-50 text-rose-700 border border-rose-200 hover:border-rose-300 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 disabled:opacity-50 disabled:hover:bg-white whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Revenue</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            disabled={filteredTransactions.length === 0}
+            className="px-4 py-2 bg-[#0F1E36] hover:bg-blue-950 text-white text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-2 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export Ledger CSV</span>
+          </button>
+        </div>
       </div>
+
+      {resetFeedback && (
+        <div
+          className={`p-3.5 rounded-xl border text-xs flex items-start justify-between gap-3 ${
+            resetFeedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+              : 'bg-rose-50 border-rose-200 text-rose-900'
+          }`}
+        >
+          <div className="flex items-start gap-2">
+            {resetFeedback.type === 'ok' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            )}
+            <span className="font-medium leading-relaxed break-all">{resetFeedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setResetFeedback(null)}
+            className="text-slate-400 hover:text-slate-700 shrink-0"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 @3xl:grid-cols-4 gap-4">
@@ -575,6 +660,97 @@ export const Screen34AdminRevenue: React.FC<ScreenProps> = ({
           <span>Back to Platform Health &amp; Overview</span>
         </button>
       </div>
+
+      {/* Confirm Reset Revenue Modal */}
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl border border-slate-200 shadow-2xl p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Reset Platform Revenue
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    This action permanently clears the billing ledger.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isResetting) setShowResetModal(false);
+                }}
+                className="text-slate-400 hover:text-slate-700"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 space-y-1.5">
+              <div className="flex justify-between">
+                <span>Revenue to clear:</span>
+                <strong className="font-mono">PKR {totalRevenuePkr.toLocaleString()}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span>Billing transactions to delete:</span>
+                <strong className="font-mono">{billingRecords.length}</strong>
+              </div>
+              <p className="text-[11px] text-rose-800/90 pt-1 border-t border-rose-200/70">
+                Employer accounts, company profiles, and active subscription plan tiers will not be deleted. Collected revenue and ledger totals will reset to <strong>PKR 0</strong>.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700">
+                Type <span className="font-mono text-rose-700">RESET</span> to confirm
+              </label>
+              <input
+                type="text"
+                value={resetConfirmText}
+                onChange={(e) => setResetConfirmText(e.target.value)}
+                placeholder="RESET"
+                disabled={isResetting}
+                autoFocus
+                className="w-full px-3 py-2 text-xs font-mono border border-slate-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-rose-500"
+              />
+            </div>
+
+            {resetFeedback?.type === 'err' && (
+              <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-800 break-all">
+                {resetFeedback.text}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                disabled={isResetting}
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmResetRevenue()}
+                disabled={resetConfirmText.trim().toUpperCase() !== 'RESET' || isResetting}
+                className="px-4 py-2 text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 rounded-lg inline-flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {isResetting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="w-3.5 h-3.5" />
+                )}
+                <span>{isResetting ? 'Resetting...' : 'Confirm Reset Revenue'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { User as FirebaseUser } from 'firebase/auth';
 import { ScreenId, CandidateProfile } from '../types';
-import { formatFirebaseAuthError } from '../services/competiaService';
+import { formatFirebaseAuthError, GOOGLE_REDIRECT_INITIATED } from '../services/competiaService';
 
 interface ScreenProps {
   onNavigate: (id: ScreenId) => void;
@@ -71,6 +71,7 @@ export const Screen03Register: React.FC<ScreenProps> = ({
   const handleGoogleContinue = async () => {
     setErrorMsg(null);
     setIsGoogleLoading(true);
+    let redirecting = false;
     try {
       const { user, resolvedRole } = await onSignInGoogle(selectedRole);
       onRoleChange(resolvedRole);
@@ -85,9 +86,16 @@ export const Screen03Register: React.FC<ScreenProps> = ({
         resolvedRole === 'admin' ? 29 : resolvedRole === 'employer' ? 20 : 5;
       await onCompleteSignIn(user, resolvedRole, nextScreen);
     } catch (err) {
-      setErrorMsg(formatFirebaseAuthError(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes(GOOGLE_REDIRECT_INITIATED)) {
+        redirecting = true;
+      } else {
+        setErrorMsg(formatFirebaseAuthError(err));
+      }
     } finally {
-      setIsGoogleLoading(false);
+      if (!redirecting) {
+        setIsGoogleLoading(false);
+      }
     }
   };
 
